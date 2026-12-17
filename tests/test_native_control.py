@@ -1,0 +1,231 @@
+"""Tests for iOS 27+ native CoreDevice helpers, NativeSession, and DeviceManager routing."""
+import asyncio
+import io
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from iphone_mirror.control import backend, native, usb  # noqa: E402
+
+
+def _make_png(w: int, h: int, color=(10, 20, 30)) -> bytes:
+    img = Image.new("RGB", (w, h), color)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class NativeHelpersTest(unittest.TestCase):
+    def test_infer_screen_points_known_and_fallback(self):
+        self.assertEqual(native.infer_screen_points(1290, 2796, "iPhone16,2"), (430, 932, 3.0))
+        self.assertEqual(native.infer_screen_points(2796, 1290, "iPhone16,2"), (932, 430, 3.0))
+        self.assertEqual(native.infer_screen_points(1179, 2556, "iPhone15,3"), (393, 852, 3.0))
+        self.assertEqual(native.infer_screen_points(1640, 2360, "iPad13,18"), (820, 1180, 2.0))
+
+    def test_pt_to_hid_clamps_and_scales(self):
+        self.assertEqual(native.pt_to_hid(0, 0, 430, 932), (0, 0))
+        self.assertEqual(native.pt_to_hid(430, 932, 430, 932), (65535, 65535))
+        self.assertEqual(native.pt_to_hid(-10, 1200, 430, 932), (0, 65535))
+        nx, ny = native.pt_to_hid(215, 466, 430, 932)
+        self.assertEqual((nx, ny), (32768, 32768))
+
+    def test_process_screenshot_full_and_region(self):
+        raw = _make_png(1290, 2796)
+        full_png, full_meta = native.process_screenshot_png(raw, "iPhone16,2")
+        with Image.open(io.BytesIO(full_png)) as out_img:
+            self.assertEqual(out_img.size, (430, 932))
+        self.assertEqual(full_meta["point_width"], 430)
+        self.assertEqual(full_meta["point_height"], 932)
+        self.assertEqual(full_meta["coordinate_scale"], 1.0)
+        self.assertIsNone(full_meta["region"])
+
+        # Small 50x50 pt region -> 150x150 px -> zoomed to long side 600
+        zoom_png, zoom_meta = native.process_screenshot_png(raw, "iPhone16,2", region=(10, 20, 50, 50))
+        with Image.open(io.BytesIO(zoom_png)) as z_img:
+            self.assertEqual(z_img.size, (600, 600))
+        self.assertEqual(zoom_meta["width"], 600)
+        self.assertEqual(zoom_meta["region"]["x"], 10.0)
+        self.assertEqual(zoom_meta["coordinate_scale"], 12.0)
+
+    def test_match_element_exact_before_contains_and_filters(self):
+        elements = [
+            {"type": "Button", "label": "Wi-Fi Settings", "id": "wifi_row", "point": [100, 200]},
+            {"type": "Button", "label": "Wi-Fi", "id": "wifi_exact", "point": [100, 120]},
+            {"type": "TextField", "label": "Search", "id": "search_box", "point": [200, 80]},
+        ]
+        self.assertEqual(native.match_element(elements, text="Wi-Fi")["id"], "wifi_exact")
+        self.assertEqual(native.match_element(elements, text="Settings", match="contains")["id"], "wifi_row")
+        self.assertIsNone(native.match_element(elements, text="Settings", match="exact"))
+        self.assertEqual(native.match_element(elements, kind="TextField")["id"], "search_box")
+        self.assertEqual(native.match_element(elements, element_id="wifi_row")["label"], "Wi-Fi Settings")
+
+    def test_dedupe_elements(self):
+        a = [{"platform_identifier": "AA", "label": "One", "point": [1, 2]}]
+        b = [
+            {"platform_identifier": "AA", "label": "One", "point": [1, 2]},
+            {"platform_identifier": "BB", "label": "Two", "point": [3, 4]},
+        ]
+        merged = native.dedupe_elements(a, b)
+        self.assertEqual([x["label"] for x in merged], ["One", "Two"])
+
+    def test_button_map_contains_expected_buttons(self):
+        for name in ("home", "lock", "volume_up", "volume_down", "mute", "siri"):
+            self.assertIn(name, native.BUTTON_MAP)
+
+
+class NativeSessionMockTest(unittest.TestCase):
+    def _make_fake_session(self):
+        sess = native.NativeSession(udid="UDID-27", hid_idle_secs=0)
+        sess.product_type = "iPhone16,2"
+        sess.ios_version = "27.3"
+        sess.device_name = "My iPhone"
+        sess.point_size = (430, 932)
+        sess.scale = 3.0
+        sess._rsd = object()
+        sess._runner = native._AsyncLoop("test-native")
+        sess.connect = mock.MagicMock(return_value={
+            "udid": "UDID-27",
+            "name": "My iPhone",
+            "model": "iPhone16,2",
+            "ios_version": "27.3",
+        })
+        return sess
+
+    def test_tap_swipe_long_press_and_type_text_clipboard_restore(self):
+        sess = self._make_fake_session()
+        try:
+            events = []
+
+            class FakeHid:
+                async def multi_tap(self, positions, hold=0.05):
+                    events.append(("multi_tap", positions, round(hold, 2)))
+
+                async def multi_drag(self, paths, steps=30, duration=0.6):
+                    events.append(("multi_drag", paths, steps, round(duration, 2)))
+
+                async def create_keyboard_service(self):
+                    events.append(("create_kb",))
+                    return 42
+
+                async def send_keyboard(self, kb_id, usages=()):
+                    events.append(("send_keyboard", kb_id, tuple(usages)))
+
+            fake_hid = FakeHid()
+
+            async def fake_ensure_hid():
+                sess._hid = fake_hid
+                return fake_hid
+
+            sess._async_ensure_hid = fake_ensure_hid
+
+            pb_log = []
+
+            class FakePasteboard:
+                def __init__(self, _rsd):
+                    pass
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *exc):
+                    return None
+
+                async def get_text(self):
+                    return "OLD_CLIP"
+
+                async def set_text(self, value):
+                    pb_log.append(value)
+                    return {}
+
+            fake_pb_mod = types.SimpleNamespace(PasteboardService=FakePasteboard)
+            with mock.patch.dict(sys.modules, {"pymobiledevice3.remote.core_device.pasteboard_service": fake_pb_mod}):
+                sess.tap(215, 466, count=2)
+                sess.long_press(100, 100, seconds=1.2)
+                sess.swipe(50, 500, 50, 200, duration=0.4, steps=10)
+                sess.type_text("Xin chào\n")
+
+            self.assertTrue(any(e[0] == "multi_tap" and e[1] == [(32768, 32768)] for e in events))
+            self.assertTrue(any(e[0] == "multi_tap" and e[2] == 1.2 for e in events))
+            self.assertTrue(any(e[0] == "multi_drag" for e in events))
+            # Clipboard set to Vietnamese text then restored to OLD_CLIP
+            self.assertEqual(pb_log, ["Xin chào", "OLD_CLIP"])
+            # Cmd+V followed by release and Enter
+            self.assertIn(("send_keyboard", 42, (227, 25)), events)
+            self.assertIn(("send_keyboard", 42, (40,)), events)
+        finally:
+            sess.close()
+
+    def test_list_elements_closes_hid_first(self):
+        sess = self._make_fake_session()
+        try:
+            order = []
+            sess._hid = object()
+            sess.close_hid = lambda: order.append("close_hid")
+
+            async def fake_list(filter_text, limit, timeout):
+                order.append("list_ax")
+                return [{"label": "Settings", "point": [100, 200]}]
+
+            sess._async_list_elements = fake_list
+            res = sess.list_elements()
+            self.assertEqual(order, ["close_hid", "list_ax"])
+            self.assertEqual(res[0]["label"], "Settings")
+        finally:
+            sess.close()
+
+
+class DeviceManagerRoutingTest(unittest.TestCase):
+    def test_list_devices_recommends_native_on_ios27_and_wda_on_ios18(self):
+        devs = [
+            {"Identifier": "U27", "DeviceName": "iPhone 15 PM", "ProductType": "iPhone16,2", "ProductVersion": "27.3"},
+            {"Identifier": "U18", "DeviceName": "iPhone 14", "ProductType": "iPhone14,7", "ProductVersion": "18.2"},
+        ]
+        mgr = backend.DeviceManager()
+        with mock.patch.object(usb, "usbmuxd_reachable", return_value=True), \
+             mock.patch.object(usb, "list_devices", return_value=devs):
+            out = mgr.list_devices()
+        self.assertTrue(out["usbmuxd_reachable"])
+        self.assertEqual(out["devices"][0]["recommended_backend"], "native")
+        self.assertEqual(out["devices"][1]["recommended_backend"], "wda")
+
+    def test_batch_validates_limit_and_stops_on_error(self):
+        mgr = backend.DeviceManager()
+        with self.assertRaises(ValueError):
+            mgr.batch([{"action": "sleep", "seconds": 0}] * 21)
+
+        fake_sess = mock.MagicMock()
+        fake_sess.tap.return_value = {"ok": True}
+        fake_sess.type_text.side_effect = RuntimeError("boom")
+        mgr.get_session = mock.MagicMock(return_value=fake_sess)
+
+        res = mgr.batch([
+            {"action": "tap", "x": 10, "y": 20},
+            {"action": "type_text", "text": "abc"},
+            {"action": "tap", "x": 30, "y": 40},
+        ])
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["completed"], 1)
+        self.assertEqual(res["total"], 3)
+        self.assertEqual(fake_sess.tap.call_count, 1)
+
+    def test_parse_wda_source_xml(self):
+        xml = (
+            '<XCUIElementTypeApplication name="Settings">'
+            '<XCUIElementTypeCell name="Wi-Fi" label="Wi-Fi" value="HomeNet" visible="true" x="0" y="100" width="390" height="44" />'
+            '<XCUIElementTypeStaticText name="Hidden" visible="false" x="0" y="0" width="10" height="10" />'
+            '</XCUIElementTypeApplication>'
+        )
+        items = backend.parse_wda_source_xml(xml)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["label"], "Wi-Fi")
+        self.assertEqual(items[0]["point"], [195.0, 122.0])
+
+
+if __name__ == "__main__":
+    unittest.main()
