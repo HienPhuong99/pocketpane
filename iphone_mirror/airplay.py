@@ -287,7 +287,7 @@ class Connection:
         out = {}
         if "ekey" in plist and "eiv" in plist:
             # both come from the network and end up in the UI and in settings.json
-            self.client_name = " ".join(str(plist.get("name") or "iPhone").split())[:64]
+            self.client_name = " ".join(str(plist.get("name") or "").split())[:64] or "iPhone"
             self.device_id = str(plist.get("deviceID") or "").strip().upper()[:64]
             if not rx.is_allowed(self.device_id):
                 log.warning("refused %s (%s, %s): not an allowed device",
@@ -411,6 +411,9 @@ class Receiver:
         self._server = None
 
     def emit(self, event, **info):
+        rec = self.recorder  # read once: the GUI thread may stop the recording
+        if event == "mirror_stopped" and rec is not None:
+            rec.video_ended()
         try:
             self.on_event(event, info)
         except Exception:
@@ -472,7 +475,8 @@ class Receiver:
 
     def _allowed(self) -> dict:
         d = self.settings.get("allowed_devices")
-        return d if isinstance(d, dict) else {}
+        # upper case like the IDs from on_setup, also when settings.json was edited by hand
+        return {k.strip().upper(): v for k, v in d.items()} if isinstance(d, dict) else {}
 
     def allow_device(self, device_id: str, name: str):
         if device_id:

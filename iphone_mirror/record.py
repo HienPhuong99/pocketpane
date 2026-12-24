@@ -6,7 +6,9 @@ are re-encoded instead (libx264 'ultrafast', at most MAX_FPS) on a thread of the
 when the encoder falls behind, frames are dropped rather than queued. PCM audio from the
 player is encoded as AAC into the same file; audio is never dropped. The MP4 is written
 fragmented (a key frame at least every GOP_S seconds), so a crash, a kill or a power cut
-loses only the last few seconds instead of the whole file. When the video size changes (the iPhone
+loses only the last few seconds instead of the whole file. iOS sends frames only when the
+screen changes, so a still picture is repeated every STILL_S seconds: without that the video
+would end at the last change. When the video size changes (the iPhone
 rotates), the current file is finished and a new part is started, because an MP4 track
 cannot change its size.
 
@@ -23,6 +25,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
+from av.video.frame import PictureType
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +33,7 @@ MAX_FPS = 30
 RATE = 44100
 QUEUE = 90  # video frames waiting for the encoder thread; more are dropped
 GOP_S = 2  # seconds between key frames = longest stretch a hard kill can lose
+STILL_S = 0.5  # seconds without a new frame after which the current picture is written again
 AUDIO_RESYNC = RATE // 10  # audio this much later than its expected position starts a new run
 MOVFLAGS = "frag_keyframe+empty_moov+default_base_moof"
 MS = Fraction(1, 1000)
@@ -49,6 +53,8 @@ class Recorder:
         self.error = None  # set (str) when the encoder thread failed; nothing is recorded any more
         self._q = queue.Queue()  # bounded for video only (see _put), so audio is never dropped
         self._last_video = -1.0
+        self._shown = None  # what the iPhone shows now, also when the frame-rate cap skipped it
+        self._written = self._last_key = 0.0  # when the last frame / key frame was encoded
         self._last_pts = -1
         self._out = self._vs = self._as = None
         self._size = None
@@ -67,7 +73,10 @@ class Recorder:
 
     def video(self, frame):
         now = time.perf_counter()
-        if self.error is not None or now - self._last_video < 1 / MAX_FPS:
+        if self.error is not None:
+            return
+        self._shown = frame
+        if now - self._last_video < 1 / MAX_FPS:
             return
         self._last_video = now
         self._put(("v", frame, now))
@@ -75,6 +84,10 @@ class Recorder:
     def audio(self, pcm):
         if self.with_audio and self.error is None:
             self._q.put(("a", pcm, time.perf_counter()))
+
+    def video_ended(self):
+        """Mirroring stopped: nothing is shown any more, so there is nothing to repeat."""
+        self._shown = None
 
     def _put(self, item):
         if self._q.qsize() >= QUEUE:  # the encoder is behind: skip the frame, keep the mirror smooth
@@ -84,7 +97,7 @@ class Recorder:
 
     def stop(self) -> list:
         """Finish the file. Never blocks for long, also when the encoder thread has died."""
-        self._q.put(None)  # the queue is unbounded: this cannot block
+        self._q.put(("end", None, time.perf_counter()))  # the queue is unbounded: this cannot block
         self._thread.join(timeout=10)
         return [p for p in self.paths if p.exists()]
 
@@ -92,17 +105,25 @@ class Recorder:
     def _run(self):
         try:
             while True:
-                item = self._q.get()
-                if item is None:
-                    break
-                kind, data, t = item
+                try:
+                    kind, data, t = self._q.get(timeout=STILL_S)
+                except queue.Empty:
+                    kind, data, t = "still", None, time.perf_counter()
                 if kind == "v":
                     self._encode_video(data, t)
-                elif self._out is not None:
+                    continue
+                if kind == "a" and self._out is not None:
                     self._encode_audio(data, t)
+                shown = self._shown
+                if (self._out is not None and shown is not None
+                        and t - self._written >= (1 / MAX_FPS if kind == "end" else STILL_S)):
+                    self._encode_video(shown, t)
+                if kind == "end":
+                    break
         except Exception as e:
             log.exception("recording failed")
             self.error = str(e) or type(e).__name__
+            self._shown = None
             while not self._q.empty():  # free the memory of what will never be encoded
                 self._q.get_nowait()
         finally:
@@ -111,10 +132,12 @@ class Recorder:
                      ", ".join(str(p) for p in self.paths))
 
     def _open(self, w, h, t):
-        part = len(self.paths) + 1
-        name = f"iPhone {self.stamp}" + (f" ({part})" if part > 1 else "") + ".mp4"
         self.folder.mkdir(parents=True, exist_ok=True)
-        path = self.folder / name
+        part = len(self.paths) + 1
+        path = self.folder / (f"iPhone {self.stamp}" + (f" ({part})" if part > 1 else "") + ".mp4")
+        while path.exists():  # another recording started in the same second
+            part += 1
+            path = self.folder / f"iPhone {self.stamp} ({part}).mp4"
         # flush_packets: hand every fragment to the OS at once, or a kill also loses the AVIO buffer
         out = av.open(str(path), "w", options={"movflags": MOVFLAGS, "flush_packets": "1"})
         vs = out.add_stream("libx264", rate=MAX_FPS,
@@ -158,8 +181,15 @@ class Recorder:
         f = frame.reformat(width=w, height=h, format="yuv420p")
         f.pts = self._last_pts = max(int((t - self._part_t0) * 1000), self._last_pts + 1)
         f.time_base = MS
+        # key frames by time: a still screen gives only a few frames per second. Always set the type:
+        # reformat() can return the very same frame, and a repeated one would stay a key frame
+        key = t - self._last_key >= GOP_S
+        f.pict_type = PictureType.I if key else PictureType.NONE
+        if key:
+            self._last_key = t
         for p in self._vs.encode(f):
             self._out.mux(p)
+        self._written = t
         self.frames += 1
 
     def _encode_audio(self, pcm, t):
