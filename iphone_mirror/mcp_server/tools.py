@@ -342,7 +342,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
 ]
 
-_TOOL_NAMES = {t["name"] for t in TOOL_DEFINITIONS}
+_TOOL_PARAMS = {t["name"]: t["inputSchema"]["properties"] for t in TOOL_DEFINITIONS}
 
 
 class IphoneMcpToolkit:
@@ -358,19 +358,32 @@ class IphoneMcpToolkit:
         if not then_mode:
             return _text_result(action_result)
         time.sleep(0.3)
-        if then_mode == "elements":
-            elements = sess.list_elements(limit=150)
-            return _text_result({"action": action_result, "elements": elements})
-        if then_mode == "screenshot":
+        try:
+            sess = sess or self.manager.get_session()
+            if then_mode == "elements":
+                elements = sess.list_elements(limit=150)
+                return _text_result({"action": action_result, "elements": elements})
             png_bytes, meta = sess.screenshot()
             return _image_result(png_bytes, meta, extra_text={"action": action_result})
-        raise ValueError(f"unsupported 'then' value: {then_mode!r}")
+        except Exception as exc:  # not an error result: the caller would do the action a second time
+            return _text_result({
+                "action": action_result,
+                "note": f"The action was carried out, do not repeat it. Only the {then_mode} afterwards failed.",
+                "observation_error": str(exc) or type(exc).__name__,
+            })
 
     def call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        if name not in _TOOL_NAMES:
+        if name not in _TOOL_PARAMS:
             raise KeyError(name)
 
         try:
+            # before anything happens on the iPhone: a misspelled parameter must not be ignored
+            params = _TOOL_PARAMS[name]
+            unknown = sorted(set(args) - set(params))
+            if unknown:
+                raise ValueError(f"unknown parameter: {', '.join(unknown)}. Allowed: {', '.join(params) or 'none'}")
+            if args.get("then") and args["then"] not in params["then"]["enum"]:
+                raise ValueError(f"unsupported 'then' value: {args['then']!r}")
             if name == "iphone_list_devices":
                 return _text_result(self.manager.list_devices())
             if name == "iphone_select_device":
@@ -385,10 +398,7 @@ class IphoneMcpToolkit:
                 if not res.get("ok"):
                     return _text_result(res, is_error=True)
                 then_mode = args.get("then")
-                if then_mode:
-                    sess = self.manager.get_session()
-                    return self._follow_up(sess, res, then_mode)
-                return _text_result(res)
+                return self._follow_up(None, res, then_mode)
 
             sess = self.manager.get_session()
             then_mode = args.get("then")
@@ -493,6 +503,6 @@ class IphoneMcpToolkit:
                     )
                 )
         except Exception as exc:
-            return _text_result({"error": str(exc)}, is_error=True)
+            return _text_result({"error": str(exc) or type(exc).__name__}, is_error=True)
 
         raise KeyError(name)

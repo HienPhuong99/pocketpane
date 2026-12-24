@@ -26,18 +26,18 @@ log = logging.getLogger(__name__)
 
 NATIVE_IOS_MIN = (27, 0)
 MAX_BATCH_STEPS = 20
-_BATCH_ACTIONS = {
-    "sleep",
-    "tap",
-    "tap_element",
-    "swipe",
-    "long_press",
-    "type_text",
-    "press_button",
-    "launch_app",
-    "terminate_app",
-    "open_url",
-    "wait_for",
+_BATCH_ACTIONS = {  # action -> parameters it cannot do without
+    "sleep": (),
+    "tap": ("x", "y"),
+    "tap_element": (),
+    "swipe": ("x1", "y1", "x2", "y2"),
+    "long_press": ("x", "y"),
+    "type_text": ("text",),
+    "press_button": ("button",),
+    "launch_app": ("bundle_id",),
+    "terminate_app": ("bundle_id",),
+    "open_url": ("url",),
+    "wait_for": (),
 }
 
 
@@ -421,12 +421,14 @@ class WdaBackendSession:
             pw, ph = self._wda.window_size()
             sx = fixed_x if fixed_x is not None else pw * 0.5
             collected: list[dict[str, Any]] = []
+            previous: list[dict[str, Any]] = []
             reason = "max_scrolls"
             matched = None
             for step in range(max_scrolls + 1):
                 page = self.list_elements(filter_text=filter_text, limit=limit)
                 prev_len = len(collected)
-                collected = dedupe_elements(collected, page)[:limit]
+                collected = dedupe_elements(collected, page, previous, direction == "down")[:limit]
+                previous = page
                 if until:
                     matched = match_element(page, text=until, match="auto")
                     if matched is not None:
@@ -643,6 +645,11 @@ class DeviceManager:
                 raise ValueError(f"step {idx} missing 'action'")
             if action not in _BATCH_ACTIONS:
                 raise ValueError(f"unsupported batch action at step {idx}: {action!r}")
+            missing = [k for k in _BATCH_ACTIONS[action] if step.get(k) is None]
+            if missing:
+                raise ValueError(f"step {idx} ({action}) missing: {', '.join(missing)}")
+            if action in ("tap_element", "wait_for") and not any(step.get(k) for k in ("text", "kind", "id")):
+                raise ValueError(f"step {idx} ({action}) needs at least one of: text, kind, id")
             if action == "sleep" and "seconds" in step:
                 _require_finite(step["seconds"], f"step {idx} seconds")
             parsed_actions.append(action)
