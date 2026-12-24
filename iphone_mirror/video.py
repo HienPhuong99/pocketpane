@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import logging
+import math
 import queue
 import struct
 import threading
@@ -17,6 +18,7 @@ from . import net
 log = logging.getLogger(__name__)
 
 START = b"\x00\x00\x00\x01"
+MAX_VIDEO_PACKET = 16 * 1024 * 1024  # 16 MiB cap against corrupt length prefixes
 
 
 def mirror_cipher(aeskey: bytes, stream_connection_id: int):
@@ -30,6 +32,8 @@ def mirror_cipher(aeskey: bytes, stream_connection_id: int):
 
 def avcc_to_annexb(data: bytes):
     """4-byte big-endian length prefixed NALs -> start-code NALs. None if malformed."""
+    if not data:
+        return None
     out = bytearray()
     pos, n = 0, len(data)
     while pos < n:
@@ -117,6 +121,8 @@ class VideoDecoder(threading.Thread):
                 self._codec = None
                 self.last_frame = None
                 continue
+            if not data:  # never pass an empty packet: it flushes the decoder into EOF
+                continue
             if self._codec is None:
                 self._codec = self._new_codec()
             try:
@@ -156,6 +162,7 @@ class MirrorStream:
         self._checked = False
         self._bad = 0
         self._task = None
+        self._stopped = False
         self.frames = 0
 
     async def start(self) -> int:
@@ -167,6 +174,7 @@ class MirrorStream:
         return self.port
 
     async def stop(self):
+        self._stopped = True
         if self.server:
             self.server.close()
             self.server = None
@@ -189,6 +197,9 @@ class MirrorStream:
             while True:
                 hdr = await reader.readexactly(128)
                 size = struct.unpack_from("<I", hdr, 0)[0]
+                if size > MAX_VIDEO_PACKET:
+                    log.warning("dropping oversized mirror packet (%d bytes)", size)
+                    break
                 payload = await reader.readexactly(size) if size else b""
                 self._packet(hdr, payload)
         except (asyncio.IncompleteReadError, ConnectionError):
@@ -199,11 +210,14 @@ class MirrorStream:
             log.exception("mirror stream error")
         finally:
             writer.close()
-            self.events("mirror_stopped")
+            if not self._stopped:
+                self.events("mirror_stopped")
 
     def _packet(self, hdr: bytes, payload: bytes):
         ptype = hdr[4]
         if ptype == 0:  # encrypted video access unit
+            if not payload:
+                return
             dec = self.decryptor.update(payload)
             nal = avcc_to_annexb(dec)
             if nal is None:
@@ -222,19 +236,28 @@ class MirrorStream:
             self.frames += 1
             self.decoder.submit(nal)
         elif ptype == 1:  # unencrypted codec config (SPS + PPS)
-            if payload[4:8] == b"hvc1":
+            if len(payload) >= 8 and payload[4:8] == b"hvc1":
                 log.error("client sent H.265, which is not supported")
                 return
+            if len(payload) < 11:
+                log.warning("truncated codec config (%d bytes)", len(payload))
+                return
             sps_size = struct.unpack_from(">H", payload, 6)[0]
+            if sps_size <= 0 or 8 + sps_size + 3 > len(payload):
+                log.warning("invalid SPS length %d in %d-byte codec config", sps_size, len(payload))
+                return
             sps = payload[8:8 + sps_size]
             pps_size = struct.unpack_from(">H", payload, sps_size + 9)[0]
+            if pps_size <= 0 or sps_size + 11 + pps_size > len(payload):
+                log.warning("invalid PPS length %d in %d-byte codec config", pps_size, len(payload))
+                return
             pps = payload[sps_size + 11:sps_size + 11 + pps_size]
             self._sps_pps = START + sps + START + pps
             w, h = struct.unpack_from("<ff", hdr, 56)
             sw, sh = struct.unpack_from("<ff", hdr, 40)
-            log.info("codec config: video %dx%d (source %dx%d) option %02x", w, h, sw, sh, hdr[6])
+            log.info("codec config: video %sx%s (source %sx%s) option %02x", w, h, sw, sh, hdr[6])
             if hdr[6] in (0x56, 0x5E):
                 self.events("paused")
-            else:
+            elif math.isfinite(w) and math.isfinite(h) and w > 0 and h > 0:
                 self.events("format", width=int(w), height=int(h))
         # 2 = heartbeat (old protocol), 5 = streaming report: nothing to do

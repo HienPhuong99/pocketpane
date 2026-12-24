@@ -155,6 +155,7 @@ class Recorder:
         self._audio_next = None
         self._last_pts = -1
         self._part_t0 = t
+        self._last_key = t
         self.paths.append(path)
         log.info("recording to %s (%dx%d)", path, w, h)
 
