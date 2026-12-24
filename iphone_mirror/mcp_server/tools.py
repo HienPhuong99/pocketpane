@@ -80,6 +80,14 @@ def _image_result(png_bytes: bytes, meta: dict[str, Any], extra_text: dict[str, 
     }
 
 
+def _cut_off(elements: Any) -> dict[str, Any]:
+    """Tell the caller when the list is incomplete."""
+    why = getattr(elements, "truncated", None)
+    if not why:
+        return {}
+    return {"truncated": why, "note": f"Elements are missing: reading stopped at the {why}. Raise it to get more."}
+
+
 def _then_prop() -> dict[str, Any]:
     return {
         "type": "string",
@@ -118,7 +126,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "iphone_list_elements",
-        "description": "List accessible UI elements on the current screen with labels, types, values, and tap coordinates.",
+        "description": (
+            "List the UI elements on the screen, alerts included, with type, label, value and tap point (well under "
+            "a second on iOS 27+; prefer it to a screenshot). Rows further down a list are not included: use "
+            "iphone_scroll_collect, or iphone_tap_element with scroll. If the result has 'truncated', elements are missing."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -189,7 +201,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "iphone_swipe",
-        "description": "Swipe from (x1, y1) to (x2, y2) in logical points.",
+        "description": (
+            "Swipe from (x1, y1) to (x2, y2) in logical points. Under 0.5 s it is a flick and the list rolls on; "
+            "from 0.5 s on it is a drag that stops where the finger stops."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -327,7 +342,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "iphone_list_devices",
-        "description": "List all iPhones/iPads currently connected via USB and their recommended backend.",
+        "description": "List the iPhones/iPads on USB, and those that can be controlled over Wi-Fi because they were connected before.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -362,7 +377,7 @@ class IphoneMcpToolkit:
             sess = sess or self.manager.get_session()
             if then_mode == "elements":
                 elements = sess.list_elements(limit=150)
-                return _text_result({"action": action_result, "elements": elements})
+                return _text_result({"action": action_result, **_cut_off(elements), "elements": elements})
             png_bytes, meta = sess.screenshot()
             return _image_result(png_bytes, meta, extra_text={"action": action_result})
         except Exception as exc:  # not an error result: the caller would do the action a second time
@@ -427,7 +442,7 @@ class IphoneMcpToolkit:
                     limit=_opt_int(args, "limit", 150),
                     timeout=_opt_float(args, "timeout", 8.0),
                 )
-                return _text_result({"count": len(items), "elements": items})
+                return _text_result({"count": len(items), **_cut_off(items), "elements": items})
             if name == "iphone_wait_for":
                 return _text_result(
                     sess.wait_for(

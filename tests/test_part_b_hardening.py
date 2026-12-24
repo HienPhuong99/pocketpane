@@ -172,25 +172,6 @@ class NativeHardeningTest(unittest.TestCase):
                 sess.scroll_collect(scroll="down", x=float("nan"))
             sess.list_elements.assert_not_called()
 
-            # AX press fallback handles bytes directly and raises NativeError on bad hex
-            pressed = []
-
-            async def fake_press(ident):
-                pressed.append(ident)
-
-            sess._async_press_ax = fake_press
-            sess.list_elements = mock.MagicMock(
-                return_value=[{"label": "OK", "platform_identifier": b"\xaa\xbb"}]
-            )
-            ok_res = sess.tap_element(text="OK")
-            self.assertEqual(ok_res["method"], "ax_press")
-            self.assertEqual(pressed, [b"\xaa\xbb"])
-
-            sess.list_elements = mock.MagicMock(
-                return_value=[{"label": "Bad", "platform_identifier": "not-hex!"}]
-            )
-            with self.assertRaises(native.NativeError):
-                sess.tap_element(text="Bad")
         finally:
             sess.close()
 

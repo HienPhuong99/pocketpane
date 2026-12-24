@@ -35,11 +35,26 @@ from PySide6.QtGui import (
     QRadialGradient,
     QTransform,
 )
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon, QToolTip, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QSystemTrayIcon,
+    QToolTip,
+    QVBoxLayout,
+    QWidget,
+)
 
 from . import autostart
 from .config import APP_NAME
 from .control import ERROR, OFF, READY, STARTING
+from .discovery import default_address
+from .remote.window import RemoteControl
+from .share import FileShare
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +203,13 @@ def is_key(event, keys, vks=()) -> bool:
     return event.key() in keys or (bool(vks) and event.nativeVirtualKey() in vks)
 
 
+def qr_image(text) -> QImage:
+    import segno
+
+    rows = [bytes(255 * (1 - bit) for bit in row) for row in segno.make(text, micro=False).matrix_iter(scale=6, border=4)]
+    return QImage(b"".join(rows), len(rows[0]), len(rows), len(rows[0]), QImage.Format_Grayscale8).copy()
+
+
 class PhoneWindow(QWidget):
     notice = Signal(str, str)  # (title, text) from worker threads, shown as a notification
     def __init__(self, settings, receiver_ref, controller=None):
@@ -199,6 +221,7 @@ class PhoneWindow(QWidget):
         self.setWindowIcon(app_icon())
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setMouseTracking(True)
+        self.setAcceptDrops(True)
         self._apply_flags()
         self.setWindowOpacity(max(0.3, min(1.0, float(settings.get("opacity") or 1.0))))
         self._awake = False  # keep_awake() requested
@@ -256,6 +279,10 @@ class PhoneWindow(QWidget):
         self._saved_folder = None  # opened when the "saved" notification is clicked
         self._setup_win = None  # SetupWindow, created on first use
         self.notice.connect(self._show_message)
+        self._qr_box = None  # the window with a QR code
+        self.remote = RemoteControl(self, self._remote_phone, lambda: self.rx.decoder, default_address, qr_image,
+                                    self.notice.emit, lambda url: self.ctrl.open_url(url))
+        self.files = FileShare(Path.home() / "Downloads" / APP_NAME, self._file_received)
 
         screen = QApplication.primaryScreen().availableGeometry()
         ph = int(settings.get("phone_height") or 0) or int(screen.height() * 0.72)
@@ -354,7 +381,7 @@ class PhoneWindow(QWidget):
 
             self._scaler = VideoReformatter()  # the decoder thread has its own
         try:
-            self._set_image(to_bgra(frame, self._target(), self._scaler))
+            self._set_image(to_bgra(frame, self._target(), self._scaler, getattr(self.rx.decoder, "turn", 0)))
         except Exception:
             log.exception("could not rescale the frame")
         self.update()
@@ -535,7 +562,7 @@ class PhoneWindow(QWidget):
         if new_error:
             self._error_serial = serial
             self._show_control_error(self.control_message or "iPhone control failed.")
-        if became_ready:
+        if became_ready and not self._live():
             threading.Thread(target=self._check_expiry, name="wda-expiry", daemon=True).start()
         if changed or new_error:
             self._hint_text = ""  # the new control status replaces any older hint
@@ -1110,6 +1137,72 @@ class PhoneWindow(QWidget):
         self._update_anim()
         self.update()
 
+    # ------------------------------------------------------------ files and other devices (QR codes)
+    def dragEnterEvent(self, e):
+        if any(u.isLocalFile() for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.send_files([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+
+    def choose_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Send Files to the iPhone")
+        if paths:
+            self.send_files(paths)
+
+    def send_files(self, paths=()):
+        """Offer files on a page for the iPhone; the same page sends files to this PC."""
+        address = default_address()
+        if address is None:
+            self._hint("This PC is not connected to a network")
+            return
+        self.files.offer(paths)
+        url = self.files.start(address)
+        text = "Scan with the iPhone's camera to get the files, or to send some to this PC."
+        if self._live():
+            self.ctrl.open_url(url)
+            self._hint("Opened on the iPhone")
+            text = ("Opened on the iPhone, there is nothing to scan (iOS keeps its camera black while PocketPane "
+                    "controls it).")
+        self._show_qr("Files", url, text + "\n"
+                      "Both have to be on the same Wi-Fi. Closing this window ends it.", self.files.stop)
+
+    def _remote_phone(self):
+        return self.ctrl.wda if self._live() else None
+
+    def _show_qr(self, title, url, text, on_close):
+        old, self._qr_box = self._qr_box, None
+        if old is not None:
+            old.finished.disconnect()
+            old.close()
+        box = QDialog(self)
+        box.setWindowTitle(title)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        code, link, note = QLabel(), QLineEdit(url, readOnly=True), QLabel(text, wordWrap=True)
+        code.setPixmap(QPixmap.fromImage(qr_image(url)))
+        code.setAlignment(Qt.AlignCenter)
+        code.setAccessibleName("QR code of the address below")
+        layout = QVBoxLayout(box)
+        for w in (code, note, link):
+            layout.addWidget(w)
+
+        def closed(_):
+            self._qr_box = None
+            on_close()
+
+        box.finished.connect(closed)
+        self._qr_box = box
+        box.show()
+
+    def _file_received(self, path):
+        """Called on a thread of the file page."""
+        self._saved_folder = path.parent
+        self.notice.emit("File received", path.name)
+
+    def _toggle_auto_connect(self):
+        self.settings["auto_connect"] = not self.settings.get("auto_connect", True)
+        self.settings.save()
+
     # ------------------------------------------------------------ iPhone control
     def _control_ready(self):
         return self.ctrl is not None and self.control_state == READY
@@ -1117,6 +1210,10 @@ class PhoneWindow(QWidget):
     def _gestures_on(self):
         """Mouse input goes to the iPhone only while control is ready and its screen is shown."""
         return self._control_ready() and self.image is not None
+
+    def _live(self):
+        """The finger on the iPhone follows the mouse as it moves (iOS 27+)."""
+        return self._control_ready() and getattr(self.ctrl, "live", False) is True
 
     def _toggle_control(self):
         if self.ctrl is None:
@@ -1161,11 +1258,17 @@ class PhoneWindow(QWidget):
             "done": False,
             "double": double,  # second press of a double-click whose first click is still held back
         }
-        self._long_timer.start()
+        if self._live():
+            self._g["live"] = True
+            self.ctrl.touch(*to_fraction(self.phone_rect(), pos), "down")
+        else:
+            self._long_timer.start()
         self.update()
 
     def _cancel_gesture(self):
-        self._g = None
+        g, self._g = self._g, None
+        if g is not None and "live" in g and self.ctrl is not None:
+            self.ctrl.touch(*to_fraction(self.phone_rect(), g["pos"]), "up")
         self._long_timer.stop()
         if self._pending_tap is not None and not self._tap_timer.isActive():
             self._flush_tap()  # its double-click will not complete now
@@ -1194,6 +1297,13 @@ class PhoneWindow(QWidget):
     def _gesture_end(self, pos):
         g, self._g = self._g, None
         self._long_timer.stop()
+        if "live" in g:
+            a = to_fraction(self.phone_rect(), pos)
+            self.ctrl.touch(*a, "up")
+            if not g["moved"]:
+                self._add_effect("tap", a)
+            self.update()
+            return
         if not self._control_ready():
             self._drop_tap()
             self.update()
@@ -1284,7 +1394,7 @@ class PhoneWindow(QWidget):
                 READY: "iPhone control is on - click to turn it off (Ctrl+U)",
                 STARTING: "iPhone control is starting - click to cancel (Ctrl+U)",
                 ERROR: "iPhone control failed - click to try again (Ctrl+U)",
-            }.get(self.control_state, "Control iPhone over USB (Ctrl+U)")
+            }.get(self.control_state, "Control iPhone (Ctrl+U)")
         return {"home": "Home (Ctrl+H)", "pin": "Always on top", "min": "Minimize", "close": "Close"}[name]
 
     def mousePressEvent(self, e):
@@ -1315,6 +1425,8 @@ class PhoneWindow(QWidget):
         g = self._g
         if g is not None:
             g["pos"] = QPointF(pos)
+            if "live" in g:
+                self.ctrl.touch(*to_fraction(self.phone_rect(), pos), "move")
             if not g["moved"] and not g["done"]:
                 d = pos - g["pos0"]
                 if math.hypot(d.x(), d.y()) > TAP_SLOP:
@@ -1388,6 +1500,9 @@ class PhoneWindow(QWidget):
             return
         if dy and self._gestures_on() and self.phone_rect().contains(e.position()):
             self._commit_composition()
+            if self._live():  # it is one smooth movement there, however many notches follow
+                self.ctrl.scroll(*to_fraction(self.phone_rect(), e.position()), dy / 120)
+                return
             if not self._wheel_timer.isActive():
                 self._wheel_pos = to_fraction(self.phone_rect(), e.position())
                 self._wheel_timer.start()
@@ -1481,7 +1596,7 @@ class PhoneWindow(QWidget):
         m = QMenu(self)
         ready = self._control_ready()
         ctl = QAction(
-            "Control iPhone (USB)\tCtrl+U", m, checkable=True, checked=self.control_state in (STARTING, READY)
+            "Control iPhone\tCtrl+U", m, checkable=True, checked=self.control_state in (STARTING, READY)
         )
         ctl.setEnabled(self.ctrl is not None)
         ctl.triggered.connect(self._toggle_control)
@@ -1502,6 +1617,13 @@ class PhoneWindow(QWidget):
             a.setEnabled(ready)
         paste = m.addAction("Paste PC Clipboard\tCtrl+V", self._paste)
         paste.setEnabled(ready)
+        m.addAction("Send Files to iPhone...", self.choose_files)
+        m.addAction("Get Files from iPhone...", self.send_files)
+        m.addAction("Control iPhone from Another Device...", lambda: self.remote.open("iphone")).setEnabled(self._live())
+        m.addAction("Control This PC from Another Device...", lambda: self.remote.open("pc"))
+        auto = QAction("Connect to My iPhone by Itself", m, checkable=True, checked=bool(self.settings.get("auto_connect", True)))
+        auto.triggered.connect(self._toggle_auto_connect)
+        m.addAction(auto)
         m.addSeparator()
         top = QAction("Always on Top", m, checkable=True, checked=self.settings.get("always_on_top", False))
         top.triggered.connect(lambda: self._button("pin"))
@@ -1615,11 +1737,14 @@ class PhoneWindow(QWidget):
 
     def _frame_image(self):
         """The current frame at full resolution as a QImage, or None (with a hint) if there is none."""
+        import numpy as np
+
         frame = getattr(self.rx.decoder, "last_frame", None) if self.rx else None
         if frame is None or self.image is None:
             self._hint("Nothing to capture yet")
             return None
         arr = frame.to_ndarray(format="bgra")
+        arr = np.rot90(arr, -(getattr(self.rx.decoder, "turn", 0) // 90))
         h, w = arr.shape[:2]
         # tobytes: newer PyAV returns a view with padded rows for most widths, QImage cannot take that
         return QImage(arr.tobytes(), w, h, w * 4, QImage.Format_RGB32).copy()

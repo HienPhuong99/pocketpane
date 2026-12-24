@@ -90,6 +90,18 @@ def make_window():
     return win
 
 
+class SendFilesTest(unittest.TestCase):
+    def test_a_controlled_iphone_is_not_asked_to_scan(self):
+        for live, words in ((False, "Scan with"), (True, "nothing to scan")):
+            win = make_window()
+            win.files, win.ctrl = mock.Mock(start=lambda address: "https://h/x"), mock.Mock()
+            with mock.patch.object(ui, "default_address", lambda: "127.0.0.1"), \
+                    mock.patch.object(win, "_live", lambda: live), mock.patch.object(win, "_show_qr") as qr:
+                win.send_files()
+            self.assertIn(words, qr.call_args.args[2])
+            self.assertEqual(win.ctrl.open_url.called, live)
+
+
 class ScreenshotTest(unittest.TestCase):
     def test_copy_to_clipboard(self):
         win = make_window()

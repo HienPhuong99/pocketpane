@@ -412,6 +412,8 @@ class Receiver:
         # must never overlap (Advertiser is not thread-safe) or finish out of order
         self._mdns = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mdns")
         self._mirror_owner = None
+        self._live = False  # the iPhone sends its screen itself (control/live.py)
+        self._live_shown = False  # ... and that is the picture in the window
         self._thread = None
         self._server = None
 
@@ -454,7 +456,7 @@ class Receiver:
         if self.recorder is None:
             self.recorder = Recorder(folder, audio=bool(self.settings.get("audio", True)))
             frame = self.decoder.last_frame  # read once: the decoder thread clears it when a stream starts
-            if frame is not None and self._mirror_owner is not None:
+            if frame is not None and (self._mirror_owner is not None or self._live_shown):
                 # iOS sends frames only when the screen changes: start from what is shown now
                 self.recorder.video(frame)
             self.decoder.recorder = self.recorder
@@ -512,6 +514,38 @@ class Receiver:
     def release_mirror(self, conn):
         if self._mirror_owner is conn:
             self._mirror_owner = None
+
+    # ---------------------------------------------------------------- the iPhone's own stream
+    # Shown while no iPhone mirrors over AirPlay. Called from the thread of control/live.py.
+    def live_start(self, name):
+        self._live, self._live_shown = True, False
+        if self._mirror_owner is None:
+            self.emit("connecting", name=name)
+
+    def live_video(self, data, key, turn) -> bool:
+        """One HEVC access unit. False: not shown, and a key frame would help."""
+        if not self._live or self._mirror_owner is not None:
+            self._live_shown = False
+            return True
+        if not self._live_shown:
+            if not key:
+                return False
+            self.decoder.reset("hevc")
+            self._live_shown = True
+        self.decoder.turn = turn
+        self.decoder.submit(data)
+        return True
+
+    def live_audio(self, pcm):
+        player = self.get_player() if self._live_shown else None
+        if player is not None:
+            player.write(pcm)
+
+    def live_stop(self):
+        shown, self._live, self._live_shown = self._live, False, False
+        if shown and self._mirror_owner is None:
+            self.decoder.reset()
+            self.emit("mirror_stopped")
 
     # ---------------------------------------------------------------- lifecycle
     def start(self):

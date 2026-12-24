@@ -470,6 +470,13 @@ class DeviceManager:
     def _active_udid(self) -> str | None:
         return self.selected_udid or (self._session.udid if self._session is not None else None)
 
+    def _wireless_udid(self) -> str | None:
+        """The iPhone to look for over Wi-Fi when none is on USB."""
+        paired = usb.wifi_udids()
+        if self.selected_udid:
+            return self.selected_udid if self.selected_udid in paired else None
+        return next(iter(paired)) if len(paired) == 1 else None
+
     def _wanted_backend(self, ios_version: str | None) -> str:
         mode = (self.backend_override or os.environ.get("POCKETPANE_IOS_BACKEND") or "auto").strip().lower()
         if mode in ("native", "wda"):
@@ -479,7 +486,17 @@ class DeviceManager:
         return "wda"
 
     def list_devices(self) -> dict[str, Any]:
-        """List USB-connected iOS devices and whether usbmuxd is reachable."""
+        """List the iPhones on USB, and those that were connected before and may answer over Wi-Fi."""
+        listing = self._list_usb_devices()
+        known = {d["udid"] for d in listing["devices"]}
+        listing["devices"] += [
+            {"udid": u, "connection": "wifi", "recommended_backend": "native",
+             "note": "Not on USB. Control works if it is awake and on the same Wi-Fi network."}
+            for u in sorted(usb.wifi_udids() - known)
+        ]
+        return listing
+
+    def _list_usb_devices(self) -> dict[str, Any]:
         active_udid = self._active_udid()
         reachable = usb.usbmuxd_reachable()
         if not reachable:
@@ -508,6 +525,7 @@ class DeviceManager:
                 "name": dev.get("DeviceName") or "iPhone",
                 "model": dev.get("ProductType") or "",
                 "ios_version": ios_ver,
+                "connection": "usb",
                 "recommended_backend": self._wanted_backend(ios_ver),
             })
         return {
@@ -525,7 +543,7 @@ class DeviceManager:
             listing = self.list_devices()
             match = next((d for d in listing["devices"] if d["udid"] == udid), None)
             if match is None:
-                raise usb.UsbError(f"iPhone with UDID {udid} not found on USB.")
+                raise usb.UsbError(f"iPhone with UDID {udid} is neither on USB nor known from before.")
             if self.selected_udid != udid:
                 self.close()
                 self.selected_udid = udid
@@ -534,6 +552,13 @@ class DeviceManager:
     def doctor(self) -> dict[str, Any]:
         """Run USB diagnostics and explain native iOS 27+ vs WDA readiness."""
         rep = setup.check(udid=self._active_udid())
+        if not rep.device and self._wireless_udid():
+            try:
+                return {**self.get_session().status(), "steps": [], "note": "Connected over Wi-Fi; no cable needed."}
+            except usb.UsbError as exc:
+                wifi_problem = str(exc)
+        else:
+            wifi_problem = None
         ios_ver = str((rep.device or {}).get("ProductVersion") or "")
         ios_tuple = usb.parse_version(ios_ver)
         native_eligible = ios_tuple >= NATIVE_IOS_MIN
@@ -575,16 +600,32 @@ class DeviceManager:
                 else "iOS 27+ uses native CoreDevice control (no WDA needed); iOS 17-26 uses WebDriverAgent."
             ),
             "steps": steps,
+            **({"wifi": wifi_problem} if wifi_problem else {}),
         }
 
     def get_session(self) -> NativeSession | WdaBackendSession:
         """Return (and lazily open) the active control session for the selected device."""
         with self._lock:
-            devices = usb.list_devices()
+            active = self._session.udid if self._session is not None else None
+            if active and self.selected_udid in (None, active) and (
+                active in usb.connected_udids() or (self._session_kind == "native" and active in usb.wifi_udids())
+            ):
+                self._session.connect()  # again, if the connection was lost
+                return self._session
+            problem = usb.MSG_NO_DEVICE
+            try:
+                devices = usb.list_devices()
+            except usb.UsbError as exc:
+                devices, problem = [], str(exc)
             if not devices:
-                if self._session is not None:
-                    self.close()
-                raise usb.UsbError(usb.MSG_NO_DEVICE)
+                self.close()
+                wireless = self._wireless_udid()
+                if wireless is None:
+                    raise usb.UsbError(problem)
+                sess = NativeSession(udid=wireless)
+                sess.connect()
+                self._session, self._session_kind = sess, "native"
+                return sess
 
             target = None
             if self.selected_udid:

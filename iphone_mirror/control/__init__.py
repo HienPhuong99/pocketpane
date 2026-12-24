@@ -1,4 +1,5 @@
-"""Control the iPhone from the PC (mouse + keyboard) through WebDriverAgent.
+"""Control the iPhone from the PC (mouse + keyboard): iOS 27 and later directly (live.py, over USB
+or Wi-Fi, which also brings the picture and the sound), before that through WebDriverAgent.
 
 The Controller runs on its own thread: it finds or starts WebDriverAgent (already
 running on the phone over Wi-Fi, or brought up over USB) and then executes input
@@ -24,12 +25,16 @@ import queue
 import threading
 import time
 
+from . import usb
 from .usb import WDA_PORT, Cancelled, UsbError, UsbSession, wda_ready
 from .wda import WDA, WDAError
 
 log = logging.getLogger(__name__)
 
 OFF, STARTING, READY, ERROR = "off", "starting", "ready", "error"
+
+MSG_LOOKING = "Looking for the iPhone (cable or the same Wi-Fi)..."
+RETRY_S = 3.0  # between two looks for an iPhone that is out of reach
 
 MSG_LOST = "Lost connection to WebDriverAgent. Enable control again."
 
@@ -68,8 +73,9 @@ class _Run:
 class Controller:
     IDLE_CHECK = 4.0  # seconds without input after which the connection and screen size are re-checked
 
-    def __init__(self, on_state=lambda state, message: None):
+    def __init__(self, on_state=lambda state, message: None, native=None):
         self.on_state = on_state
+        self.native = native  # native(on_lost) -> live.NativeDevice, or None if the iPhone needs WebDriverAgent
         self.state = OFF
         self.message = ""
         self.device_ip = None  # learned from the AirPlay connection (WDA also listens on Wi-Fi)
@@ -89,6 +95,11 @@ class Controller:
     def active(self):
         return self.state in (STARTING, READY)
 
+    @property
+    def live(self):
+        """True: touch() follows the finger as it moves. False: only whole gestures can be sent."""
+        return getattr(self.wda, "live", False) is True
+
     def snapshot(self):
         """(state, message, serial) read together. serial goes up with every announced change,
         so a listener can tell a new error from one it has already shown."""
@@ -102,7 +113,8 @@ class Controller:
             run = self._run = _Run()
             # visible at once to callers; the control thread announces it through on_state
             self.state, self.message = STARTING, "Looking for WebDriverAgent..."
-            self._thread = threading.Thread(target=self._main, args=(run,), name="control", daemon=True)
+            self._thread = threading.Thread(
+                target=self._main, args=(run, self._thread), name="control", daemon=True)
             self._thread.start()
 
     def stop(self):
@@ -115,6 +127,11 @@ class Controller:
         if run is not None:
             run.q.put(None)
             run.close()  # kills the USB helper processes, also while bring-up is in progress
+
+    def wait_stopped(self, timeout):
+        """After stop(): give the control thread time to say goodbye to the iPhone."""
+        if self._thread is not None:
+            self._thread.join(timeout)
 
     def _set(self, state, message, run=None):
         """Change state and notify; ignored for a stale run. Returns whether it applied."""
@@ -137,18 +154,22 @@ class Controller:
         self._set(ERROR, message, run)
 
     # ---- control thread
-    def _main(self, run):
+    def _main(self, run, previous=None):
         wda = None
         try:
+            if previous is not None:
+                previous.join(20)  # still closing its connection, and there can be only one
+            if self.native is not None and self._run_native(run):
+                return
             self._set(STARTING, "Looking for WebDriverAgent...", run)
             self._scroll_carry = (0.0, 0.0)
             self._size_checked = 0.0
             url = self._find_running()
             if not url:
-                usb = UsbSession()
-                if not run.attach(usb):
+                session = UsbSession()
+                if not run.attach(session):
                     return
-                url = usb.bring_up(progress=lambda m: self._set(STARTING, m, run))
+                url = session.bring_up(progress=lambda m: self._set(STARTING, m, run))
             wda = WDA(url)
             wda.new_session()
             w, h = wda.window_size()
@@ -173,6 +194,42 @@ class Controller:
                 if self.wda is wda and wda is not None:
                     self.wda = None
 
+    def _run_native(self, run):
+        """Control the iPhone directly, and find it again whenever it was out of reach (the cable was
+        pulled, it left the Wi-Fi). False: there is none that can be controlled this way."""
+        found = False
+        while not run.stop.is_set():
+            self._set(STARTING, MSG_LOOKING, run)
+            device = None
+            try:
+                device = self.native(lambda: run.q.put(("lost",)))
+                if device is None and not found:
+                    return False
+                if device is not None:
+                    found = True
+                    while not run.q.empty():
+                        run.q.get_nowait()  # meant for the screen of before
+                    with self._lock:
+                        if run is not self._run or run.stop.is_set():
+                            return True
+                        self.wda = device
+                        self._scroll_carry = (0.0, 0.0)
+                        self._set(READY, "Connected over " + ("Wi-Fi" if device.session.over_wifi else "USB"), run)
+                    self._loop(run, device)
+                    return True
+            except (UsbError, WDAError) as e:
+                if not found and usb.connected_udids():
+                    raise  # it is on the cable: something has to be put right first
+                log.info("iPhone out of reach: %s", e)
+            finally:
+                with self._lock:
+                    if self.wda is device:
+                        self.wda = None
+                if device is not None:
+                    device.close()
+            run.stop.wait(RETRY_S)
+        return True
+
     def _loop(self, run, wda):
         held = collections.deque()  # commands taken out of the queue while coalescing
         while True:
@@ -186,6 +243,8 @@ class Controller:
                     continue
             if cmd is None or run.stop.is_set():
                 return
+            if cmd[0] == "lost":
+                raise WDAError(MSG_LOST)
             cmd = self._coalesce(run.q, cmd, held)
             if cmd[0] == "swipe" and run.q.qsize() > 8:
                 continue  # falling behind: drop stale drags
@@ -195,8 +254,12 @@ class Controller:
                 if run.stop.is_set():
                     return
                 log.warning("command %s failed: %s", cmd[0], e)
-                if not wda_ready(wda.base):
+                if not self._alive(wda):
                     raise WDAError(MSG_LOST) from None
+
+    @staticmethod
+    def _alive(wda):
+        return wda.alive() if getattr(wda, "live", False) is True else wda_ready(wda.base)
 
     def _idle_check(self, run, wda):
         """No input for a while: make sure WDA is still there and re-read the screen size
@@ -209,7 +272,7 @@ class Controller:
         except WDAError as e:
             if run.stop.is_set():
                 return
-            if not wda_ready(wda.base):
+            if not self._alive(wda):
                 raise WDAError(MSG_LOST) from None
             log.info("screen size refresh failed: %s", e)
 
@@ -217,7 +280,7 @@ class Controller:
     def _coalesce(q, cmd, held):
         """Merge queued key presses / wheel notches into one WDA request."""
         kind = cmd[0]
-        if kind not in ("type", "scroll"):
+        if kind not in ("type", "scroll") and not (kind == "touch" and cmd[3] == "move"):
             return cmd
         while True:
             try:
@@ -225,6 +288,12 @@ class Controller:
             except queue.Empty:
                 return cmd
             if nxt is not None and nxt[0] == kind:
+                if kind == "touch":
+                    if nxt[3] == "move":
+                        cmd = nxt  # only where the finger is now
+                        continue
+                    held.append(nxt)
+                    return cmd
                 if kind == "type":
                     cmd = ("type", cmd[1] + nxt[1])
                     continue
@@ -249,6 +318,13 @@ class Controller:
         run = self._run
         if run is not None and self.state == READY:
             run.q.put(cmd)
+
+    def touch(self, xf, yf, phase):
+        """The finger itself, as it moves (only if live). phase: down, move, up."""
+        self._put("touch", xf, yf, phase)
+
+    def open_url(self, url):
+        self._put("open_url", url)
 
     def tap(self, xf, yf):
         self._put("tap", xf, yf)
@@ -311,6 +387,15 @@ class Controller:
         return w, h
 
     def _execute(self, wda, kind, *a):
+        if kind == "touch":
+            wda.touch(a[0], a[1], a[2] != "up")
+            return
+        if kind == "open_url":
+            wda.open_url(a[0])
+            return
+        if kind == "scroll" and getattr(wda, "live", False) is True:
+            wda.glide(a[0], a[1], a[2] * SCROLL_PER_NOTCH)
+            return
         w, h = self._screen_size(wda)
 
         def px(f):  # WDA rejects points outside the screen (a drag may end outside the window)

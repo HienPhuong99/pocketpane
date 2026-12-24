@@ -27,7 +27,7 @@ def slim(toc):
     return [entry for entry in toc if "PySide6" not in entry[0] or not any(name in entry[0] for name in UNUSED_QT)]
 
 
-app = Analysis(["pocketpane.pyw"], excludes=EXCLUDES)
+app = Analysis(["pocketpane.pyw"], datas=[("iphone_mirror/remote/page", "iphone_mirror/remote/page")], excludes=EXCLUDES)
 ctl = Analysis(
     ["pocketpane_control.py"],
     datas=datas, binaries=binaries, hiddenimports=hidden, excludes=EXCLUDES,

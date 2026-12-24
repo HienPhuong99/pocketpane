@@ -59,6 +59,16 @@ def txt_bytes(txt: dict) -> bytes:
     return bytes(out)
 
 
+def default_address():
+    """This PC's address on the network that other devices reach it on; None if there is none."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # nothing is sent
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
 def local_ipv4_addresses():
     addrs = set()
     try:
@@ -66,12 +76,7 @@ def local_ipv4_addresses():
             addrs.add(info[4][0])
     except socket.gaierror:
         pass
-    try:  # address of the default route
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
-            addrs.add(s.getsockname()[0])
-    except OSError:
-        pass
+    addrs.add(default_address() or "127.0.0.1")
     return sorted(a for a in addrs if not a.startswith(("127.", "169.254.")))
 
 

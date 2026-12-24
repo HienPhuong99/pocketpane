@@ -44,13 +44,16 @@ def avcc_to_annexb(data: bytes):
     return bytes(out)
 
 
-def to_bgra(frame, target, scaler):
+def to_bgra(frame, target, scaler, turn=0):
     """Scale a decoded frame to about `target` (w, h) pixels: BGRA ndarray shaped (h, w, 4).
 
     The array is a view of the scaler's output, not a copy. ffmpeg pads every row, so the
     view is usually not contiguous: its .base is the whole plane (1-D, starts at row 0) and
     strides[0] is the padded row length. `scaler` is a VideoReformatter owned by the calling
-    thread (it caches one scaling context and must not be shared between threads)."""
+    thread (it caches one scaling context and must not be shared between threads).
+    turn: degrees clockwise (a multiple of 90) that make the picture upright; `target` is its size then."""
+    if turn % 180 and target:
+        target = target[1], target[0]
     tw, th = target or (frame.width, frame.height)
     tw, th = max(16, int(tw)), max(16, int(th))
     # keep the source aspect if the UI has not adapted yet
@@ -58,7 +61,8 @@ def to_bgra(frame, target, scaler):
         th = max(16, round(tw * frame.height / frame.width))
     plane = scaler.reformat(frame, width=tw, height=th, format="bgra", interpolation="AREA").planes[0]
     rows = np.frombuffer(plane, np.uint8)[:th * plane.line_size].reshape(th, plane.line_size)
-    return rows[:, :tw * 4].reshape(th, tw, 4)
+    img = rows[:, :tw * 4].reshape(th, tw, 4)
+    return np.ascontiguousarray(np.rot90(img, -(turn // 90))) if turn % 360 else img
 
 
 class VideoDecoder(threading.Thread):
@@ -80,10 +84,12 @@ class VideoDecoder(threading.Thread):
         self.decoded = 0  # frames decoded
         self.dropped = 0  # access units dropped because the queue was full
         self._codec = None
+        self._codec_name = "h264"
+        self.turn = 0  # degrees clockwise to turn the picture; AirPlay sends it upright
         self._stop = False
 
     def submit(self, data: bytes):
-        if data:
+        if data and not isinstance(data, str):
             self.bytes += len(data)
         try:
             self.q.put_nowait(data)
@@ -92,15 +98,17 @@ class VideoDecoder(threading.Thread):
             if self.dropped % 60 == 1:  # not every frame: this is the network thread, and it is already behind
                 log.warning("decoder queue full, dropping frames (%d so far)", self.dropped)
 
-    def reset(self):
-        self.submit(None)
+    def reset(self, codec="h264"):
+        """A new stream starts."""
+        self.turn = 0
+        self.submit(codec)
 
     def stop(self):
         self._stop = True
         self.submit(b"")
 
     def _new_codec(self):
-        c = av.CodecContext.create("h264", "r")
+        c = av.CodecContext.create(self._codec_name, "r")
         try:
             c.thread_type = "SLICE"  # no frame-threading delay
         except Exception:
@@ -113,8 +121,8 @@ class VideoDecoder(threading.Thread):
             data = self.q.get()
             if self._stop:
                 break
-            if data is None:  # a new stream starts
-                self._codec = None
+            if isinstance(data, str):  # a new stream starts
+                self._codec, self._codec_name = None, data
                 self.last_frame = None
                 continue
             if self._codec is None:
@@ -139,8 +147,10 @@ class VideoDecoder(threading.Thread):
 
     def _deliver(self, frame):
         self.last_frame = frame
-        img = to_bgra(frame, self.target, self._scaler) if self.visible else None
-        self.on_frame(img, frame.width, frame.height)
+        turn = self.turn
+        img = to_bgra(frame, self.target, self._scaler, turn) if self.visible else None
+        size = (frame.height, frame.width) if turn % 180 else (frame.width, frame.height)
+        self.on_frame(img, *size)
 
 
 class MirrorStream:

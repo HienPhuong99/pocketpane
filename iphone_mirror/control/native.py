@@ -1,7 +1,7 @@
 """iOS 27+ native CoreDevice control via pymobiledevice3 (no WebDriverAgent needed).
 
 Uses a persistent userspace tunnel (``UserspaceRsdTunnel``) and CoreDevice /
-AccessibilityAudit services so AI agents can inspect the screen, read UI elements,
+accessibility services so AI agents can inspect the screen, read UI elements,
 tap, swipe, type, press hardware buttons, and launch/terminate apps directly.
 """
 from __future__ import annotations
@@ -9,18 +9,23 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import hashlib
 import io
+import json
 import logging
 import math
+import plistlib
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 from typing import Any
 
 from PIL import Image
 
-from . import usb
+from .. import config
+from . import axtree, usb
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +60,9 @@ _KNOWN_SCREENS: dict[tuple[int, int], tuple[int, int, float]] = {
     (640, 1136): (320, 568, 2.0),
 }
 
-_FRAME_RE = re.compile(r"\{\s*\{?\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\}?\s*,\s*\{?\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\}?\s*\}")
+
+MSG_WIFI = ("The iPhone was not found over Wi-Fi. It must be on the same Wi-Fi network as this PC and awake "
+            "(unlock it once). A cable always works.")
 
 
 class NativeError(usb.UsbError):
@@ -187,27 +194,6 @@ def pt_to_hid(x: float, y: float, point_w: float, point_h: float) -> tuple[int, 
     return nx, ny
 
 
-def parse_frame_rect(frame: Any) -> tuple[float, float, float, float] | None:
-    """Parse an accessibility frame (dict or NSRect string ``{{x, y}, {w, h}}``)."""
-    if isinstance(frame, dict):
-        try:
-            x = float(frame.get("x", frame.get("X", 0)))
-            y = float(frame.get("y", frame.get("Y", 0)))
-            w = float(frame.get("width", frame.get("Width", 0)))
-            h = float(frame.get("height", frame.get("Height", 0)))
-            if w > 0 and h > 0:
-                return x, y, w, h
-        except (TypeError, ValueError):
-            return None
-    if isinstance(frame, str):
-        m = _FRAME_RE.search(frame)
-        if m:
-            x, y, w, h = (float(g) for g in m.groups())
-            if w > 0 and h > 0:
-                return x, y, w, h
-    return None
-
-
 def process_screenshot_png(
     raw_png: bytes,
     product_type: str = "",
@@ -293,6 +279,15 @@ def process_screenshot_png(
         return buf.getvalue(), meta
 
 
+_EMPTY_BUT_USEFUL = ("Button", "Switch", "Slider", "TextField", "SecureTextField", "SearchField", "TextView")
+
+
+class ElementList(list):
+    """Elements of a screen. ``truncated`` says why reading stopped early: "timeout", "limit" or None."""
+
+    truncated: str | None = None
+
+
 def _element_texts(el: dict[str, Any]) -> list[str]:
     vals = []
     for k in ("label", "caption", "name", "value", "spoken_description"):
@@ -332,7 +327,6 @@ def match_element(
             el_ids = {
                 str(el.get("id") or ""),
                 str(el.get("identifier") or ""),
-                str(el.get("platform_identifier") or ""),
             }
             if id_q not in el_ids:
                 continue
@@ -366,10 +360,36 @@ def element_contains(el: dict[str, Any], text: str) -> bool:
 
 
 def _element_key(el: dict[str, Any]) -> tuple[str, ...]:
-    return tuple(
-        str(v or "")
-        for v in (el.get("platform_identifier"), el.get("id"), el.get("label") or el.get("caption"), el.get("value"))
-    )
+    return tuple(str(v or "") for v in (el.get("id"), el.get("label") or el.get("caption"), el.get("value")))
+
+
+def element_entry(e: axtree.Element, width: float, height: float) -> dict[str, Any] | None:
+    """How tools see an element; None for one without content or outside the screen."""
+    if not (e.label or e.value or e.kind in _EMPTY_BUT_USEFUL):
+        return None
+    # file names come with their accents as separate characters; nobody types them that way
+    label = unicodedata.normalize("NFC", e.label)
+    entry: dict[str, Any] = {"type": e.kind, "label": label, "id": e.identifier}
+    if e.value:
+        entry["value"] = e.value
+    if not e.enabled:
+        entry["enabled"] = False
+    if e.selected:
+        entry["selected"] = True
+    if e.frame is not None:
+        x, y, w, h = (round(v, 1) for v in e.frame)
+        px, py = round(x + w / 2, 1), round(y + h / 2, 1)
+        if w <= 0 or h <= 0 or not (0 <= px < width and 0 <= py < height):
+            return None
+        entry["frame"] = {"x": x, "y": y, "width": w, "height": h}
+        entry["point"] = [px, py]
+    return entry
+
+
+def _unread(elements: list[dict[str, Any]]) -> str:
+    """For error messages: whether a missing element may just not have been read."""
+    why = getattr(elements, "truncated", None)
+    return f"; only the first {len(elements)} elements were read ({why})" if why else ""
 
 
 def dedupe_elements(
@@ -411,6 +431,39 @@ def dedupe_elements(
         left = [e for e in left if not seen(e, shift, max(2.0, ((e.get("frame") or {}).get("height") or 0) / 2))]
     # what is left is new, or does not scroll (title, tab bar)
     return existing + [e for e in left if not seen(e, 0, 2.0)]
+
+
+def _live_file(udid: str):
+    return config.APP_DIR / f"live-{hashlib.sha256(udid.encode()).hexdigest()[:16]}.lock"
+
+
+def claim_live(udid: str):
+    """Tell other processes that this one shows the iPhone's screen live, until the returned file is
+    closed or the process ends. None if another one does."""
+    import msvcrt
+
+    path = _live_file(udid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = path.open("ab")
+    try:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        return f
+    except OSError:
+        f.close()
+        return None
+
+
+def live_elsewhere(udid: str) -> bool:
+    if not _live_file(udid).exists():
+        return False
+    try:
+        claim = claim_live(udid)
+    except (ImportError, OSError):
+        return False
+    if claim is not None:
+        claim.close()
+    return claim is None
 
 
 class _AsyncLoop:
@@ -457,12 +510,13 @@ class _AsyncLoop:
 
 
 class NativeSession:
-    """Persistent iOS 27+ CoreDevice control session for one USB-connected iPhone."""
+    """Persistent iOS 27+ CoreDevice control session for one iPhone, over USB or Wi-Fi."""
 
     def __init__(self, udid: str | None = None, hid_idle_secs: float = 90.0):
         self.udid = udid
         self.hid_idle_secs = float(hid_idle_secs)
-        self.device_info: dict[str, Any] = {}
+        self.over_wifi = False
+        self.live = False  # live.py keeps a screen stream open, which lets touches through
         self.product_type = ""
         self.ios_version = ""
         self.device_name = "iPhone"
@@ -474,8 +528,11 @@ class NativeSession:
         self._rsd = None
         self._hid_cm = None
         self._hid = None
+        self._hid_shared = False
         self._kb_service_id: int | None = None
         self._hid_last_used = 0.0
+        self._ax: axtree.AXTree | None = None
+        self._processes: dict[int, str] = {}  # pid -> name of its executable
         self._hid_timer: threading.Timer | None = None
         self._lock = threading.RLock()
         self._ddi_checked = False
@@ -498,80 +555,145 @@ class NativeSession:
             self._hid_timer.start()
 
     def connect(self, udid: str | None = None) -> dict[str, Any]:
-        """Ensure USB device, DDI mount, and UserspaceRsdTunnel are ready."""
+        """Open the tunnel over USB, or over Wi-Fi once the iPhone has been connected by cable here.
+        A tunnel that was lost (cable pulled, out of range) is opened again."""
         with self._lock:
             if udid and self.udid and udid != self.udid:
                 self.close()
                 self.udid = udid
+            if self._tunnel is not None and self._tunnel.rsd is None:
+                self.close()
             if self._rsd is not None:
-                return {
-                    "udid": self.udid,
-                    "name": self.device_name,
-                    "model": self.product_type,
-                    "ios_version": self.ios_version,
-                }
+                return self._info()
 
-            devices = usb.list_devices()
-            if not devices:
-                raise NativeError(usb.MSG_NO_DEVICE)
-
-            target = None
-            if udid or self.udid:
-                want = udid or self.udid
-                target = next(
-                    (d for d in devices if (d.get("Identifier") or d.get("UniqueDeviceID")) == want),
-                    None,
-                )
-                if target is None:
+            want, on_usb, paired = udid or self.udid, usb.connected_udids(), usb.wifi_udids()
+            if want is None and not on_usb and len(paired) == 1:
+                want = next(iter(paired))
+            self.over_wifi = want in paired and want not in on_usb
+            if not self.over_wifi and want not in on_usb:
+                devices = usb.list_devices()  # slow, but it explains what is wrong
+                if not devices:
+                    raise NativeError(usb.MSG_NO_DEVICE)
+                known = [d.get("Identifier") or d.get("UniqueDeviceID") for d in devices]
+                if want and want not in known:
                     raise NativeError(f"iPhone with UDID {want} is not connected on USB.")
-            else:
-                target = devices[0]
-
-            self.device_info = target
-            self.udid = target.get("Identifier") or target.get("UniqueDeviceID")
-            self.product_type = str(target.get("ProductType") or "")
-            self.ios_version = str(target.get("ProductVersion") or "")
-            self.device_name = str(target.get("DeviceName") or "iPhone")
-
-            ios_tuple = usb.parse_version(self.ios_version)
-            if ios_tuple[0] >= 16 and not usb.developer_mode_enabled(self.udid):
-                raise NativeError(usb.MSG_DEV_MODE)
-
-            if not self._ddi_checked:
-                code, out, err = usb.pmd3("mounter", "auto-mount", "--udid", self.udid, timeout=180)
-                if code:
-                    raise NativeError(usb.failure_text(err or out, "Could not mount Developer Disk Image"))
-                self._ddi_checked = True
+                want = want or known[0]
+            self.udid = want
 
             runner = self._ensure_runner()
             try:
                 runner.call(self._async_open_tunnel(), timeout=45.0)
+                if not self._ddi_checked and not self._offers(axtree.SERVICE):
+                    self._mount_developer_image()
+                    runner.call(self._async_close_all(), timeout=10.0)
+                    runner.call(self._async_open_tunnel(), timeout=45.0)  # it lists the services anew
+                self._ddi_checked = True
+                self._read_details()
+                if not self.over_wifi and self.udid not in paired:
+                    with contextlib.suppress(Exception):  # only means no Wi-Fi control later
+                        runner.call(self._async_pair_for_wifi(), timeout=10.0)
+            except usb.UsbError:
+                self._rsd = self._tunnel = None
+                raise
             except Exception as exc:
-                self._rsd = None
-                self._tunnel = None
+                self._rsd = self._tunnel = None
+                if self.over_wifi:
+                    raise NativeError(MSG_WIFI + f"\n({type(exc).__name__})") from None
                 raise NativeError(usb.failure_text(str(exc), f"Failed to open CoreDevice tunnel: {exc}")) from None
+            return self._info()
 
-            return {
-                "udid": self.udid,
-                "name": self.device_name,
-                "model": self.product_type,
-                "ios_version": self.ios_version,
-            }
+    def _info(self) -> dict[str, Any]:
+        return {
+            "udid": self.udid,
+            "name": self.device_name,
+            "model": self.product_type,
+            "ios_version": self.ios_version,
+            "connection": "wifi" if self.over_wifi else "usb",
+        }
+
+    def _read_details(self) -> None:
+        about = (getattr(self._rsd, "peer_info", None) or {}).get("Properties") or {}
+        self.product_type = str(about.get("ProductType") or "")
+        self.ios_version = str(about.get("OSVersion") or "")
+        with contextlib.suppress(Exception):
+            self.device_name = str(self._runner.call(self._rsd.get_value(key="DeviceName"), timeout=5.0) or "iPhone")
+
+    async def _async_pair_for_wifi(self) -> None:
+        """Leave a pairing record on both sides. No question on the iPhone: it already trusts this PC."""
+        from pymobiledevice3.lockdown import create_using_usbmux
+        from pymobiledevice3.remote.tunnel_service import RemotePairingCompletedError, RemotePairingLockdownService
+
+        async with await create_using_usbmux(serial=self.udid) as lockdown:
+            service = await RemotePairingLockdownService.create(lockdown)
+            try:
+                with contextlib.suppress(RemotePairingCompletedError):  # how it reports success
+                    await service.connect(autopair=True)
+            finally:
+                await service.close()
+
+    def _offers(self, service: str) -> bool:
+        return service in ((getattr(self._rsd, "peer_info", None) or {}).get("Services") or {})
+
+    def _mount_developer_image(self) -> None:
+        if not usb.developer_mode_enabled(self.udid):
+            raise NativeError(usb.MSG_DEV_MODE)
+        code, out, err = usb.pmd3("mounter", "auto-mount", "--udid", self.udid, timeout=180)
+        if code:
+            raise NativeError(usb.failure_text(err or out, "Could not mount Developer Disk Image"))
 
     async def _async_open_tunnel(self):
         from pymobiledevice3.remote.userspace_tunnel import UserspaceRsdTunnel
 
-        tunnel = UserspaceRsdTunnel(serial=self.udid, autopair=True, remotepairing_fallback=True)
-        rsd = await tunnel.aopen()
+        if self.over_wifi:
+            tunnel, rsd = await self._async_find_on_wifi()
+        else:
+            tunnel = UserspaceRsdTunnel(serial=self.udid, autopair=True)
+            rsd = await tunnel.aopen()
         self._tunnel = tunnel
         self._rsd = rsd
         return rsd
 
-    async def _async_ensure_hid(self):
-        from pymobiledevice3.remote.core_device.hid_service import touch_session
+    async def _async_find_on_wifi(self):
+        """At the address it had last time, or else by asking the network. An iPhone that sleeps does
+        not always answer the first time."""
+        from pymobiledevice3.exceptions import DeviceNotFoundError
+        from pymobiledevice3.remote import userspace_tunnel
 
+        memory = config.APP_DIR / "wifi.json"
+        try:
+            known = json.loads(memory.read_text())
+            last = known.get(self.udid)
+        except (OSError, ValueError, AttributeError):
+            known, last = {}, None
+        for address in ([tuple(last)] if last else []) + [None, None]:
+            async def connect(address=address):
+                provider = await userspace_tunnel._create_remotepairing_tunnel_provider(self.udid, address)
+                known[self.udid] = [provider.service.hostname, provider.service.port]
+                return provider
+
+            tunnel = userspace_tunnel.UserspaceRsdTunnel(provider_factory=connect)
+            try:
+                rsd = await tunnel.aopen()
+            except DeviceNotFoundError:
+                continue
+            with contextlib.suppress(OSError):
+                memory.parent.mkdir(parents=True, exist_ok=True)
+                memory.write_text(json.dumps(known))
+            return tunnel, rsd
+        raise NativeError(MSG_WIFI)
+
+    async def _async_ensure_hid(self):
+        from pymobiledevice3.remote.core_device.hid_service import UniversalHIDServiceService, touch_session
+
+        # An open stream lets everybody's touches through. A second one would stop the picture in the
+        # window that shows the first, and without any iOS drops touches silently: so look every time.
+        # ponytail: a touch session older than the window still stops it for some seconds, once
+        shared = self.live or live_elsewhere(self.udid)
+        if self._hid is not None and shared != self._hid_shared:
+            await self._async_close_hid()
         if self._hid is None:
-            cm = touch_session(self._rsd)
+            self._hid_shared = shared
+            cm = (UniversalHIDServiceService if shared else touch_session)(self._rsd)
             hid = await cm.__aenter__()
             self._hid_cm = cm
             self._hid = hid
@@ -588,12 +710,19 @@ class NativeSession:
                 await cm.__aexit__(None, None, None)
 
     def close_hid(self):
-        """Close the active HID/media stream (required before lockscreen AX reads and on exit)."""
+        """Close the touch and screen reading connections (they reopen by themselves)."""
         with self._lock:
             self._cancel_hid_timer()
-            if self._hid_cm is not None and self._runner is not None:
+            if self._runner is not None:
+                with contextlib.suppress(Exception):
+                    self._runner.call(self._async_close_ax(), timeout=5.0)
                 with contextlib.suppress(Exception):
                     self._runner.call(self._async_close_hid(), timeout=10.0)
+
+    async def _async_close_ax(self):
+        ax, self._ax = self._ax, None
+        if ax is not None:
+            await ax.close()
 
     def close(self):
         """Close HID stream, userspace tunnel, and background asyncio thread cleanly."""
@@ -614,6 +743,7 @@ class NativeSession:
             self._ddi_checked = False
 
     async def _async_close_all(self):
+        await self._async_close_ax()
         await self._async_close_hid()
         tunnel, self._tunnel = self._tunnel, None
         self._rsd = None
@@ -637,7 +767,7 @@ class NativeSession:
             try:
                 locked = self._runner.call(self._async_is_locked(), timeout=8.0)
             except Exception:
-                locked = None
+                locked = None  # not known
             return {
                 "ready": True,
                 "backend": "native",
@@ -649,13 +779,8 @@ class NativeSession:
                 "hid_active": self._hid is not None,
             }
 
-    async def _async_is_locked(self) -> bool | None:
-        from pymobiledevice3.lockdown import create_using_usbmux
-
-        with contextlib.suppress(Exception):
-            with create_using_usbmux(serial=self.udid) as lockdown:
-                return bool(lockdown.all_values.get("PasswordProtected"))
-        return None
+    async def _async_is_locked(self) -> bool:
+        return bool(await self._rsd.get_value(key="PasswordProtected"))
 
     def screenshot(self, region: tuple[float, float, float, float] | None = None) -> tuple[bytes, dict[str, Any]]:
         """Capture PNG screenshot scaled to points (or zoomed to ``region``)."""
@@ -717,23 +842,37 @@ class NativeSession:
         x2: float,
         y2: float,
         duration: float = 0.35,
-        steps: int = 20,
     ) -> dict[str, Any]:
-        """Swipe from ``(x1, y1)`` to ``(x2, y2)`` in points."""
+        """Swipe from ``(x1, y1)`` to ``(x2, y2)`` in points: under 0.5 s a flick that keeps rolling,
+        from 0.5 s on a drag that comes to rest under the finger."""
         dur = max(0.05, min(5.0, float(duration)))
-        nsteps = max(2, min(120, int(steps)))
         with self._lock:
             self.connect()
             pw, ph = self._ensure_point_size()
             nx1, ny1 = pt_to_hid(x1, y1, pw, ph)
             nx2, ny2 = pt_to_hid(x2, y2, pw, ph)
-            self._runner.call(self._async_swipe(nx1, ny1, nx2, ny2, nsteps, dur), timeout=dur + 15.0)
+            self._runner.call(self._async_swipe(nx1, ny1, nx2, ny2, dur), timeout=dur + 15.0)
             self._arm_hid_timer()
             return {"ok": True, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": dur}
 
-    async def _async_swipe(self, nx1: int, ny1: int, nx2: int, ny2: int, steps: int, duration: float):
+    async def _async_swipe(self, x1: int, y1: int, x2: int, y2: int, duration: float):
+        from pymobiledevice3.remote.core_device.hid_service import TouchscreenContact
+
         hid = await self._async_ensure_hid()
-        await hid.multi_drag([(nx1, ny1, nx2, ny2)], steps=steps, duration=duration)
+        x, y, start = x1, y1, time.perf_counter()
+        try:
+            await hid.send_multitouch([TouchscreenContact(0, x, y, True)])
+            t = 0.0
+            while t < 1.0:
+                # asyncio.sleep rounds to 16 ms on Windows and may not wait at all; time.sleep is exact
+                await asyncio.to_thread(time.sleep, 0.008)
+                # by the clock, not by a number of steps: a late report must not slow the finger down
+                t = min(1.0, (time.perf_counter() - start) / duration)
+                way = t ** 1.5 if duration < 0.5 else t * t * (3 - 2 * t)
+                x, y = round(x1 + (x2 - x1) * way), round(y1 + (y2 - y1) * way)
+                await hid.send_multitouch([TouchscreenContact(0, x, y, True)])
+        finally:  # stopped half-way: the finger may not stay down
+            await hid.send_multitouch([TouchscreenContact(0, x, y, False)])
 
     def type_text(self, text: str) -> dict[str, Any]:
         """Type UTF-8 text (including Vietnamese) by pasting via PasteboardService + HID Cmd+V."""
@@ -907,13 +1046,12 @@ class NativeSession:
             return killed
 
     def open_url(self, url: str) -> dict[str, Any]:
-        """Open a URL via Safari or deep-link (best-effort on native CoreDevice)."""
+        """Open a web address in Safari."""
         target_url = str(url).strip()
         if not target_url:
             raise ValueError("url must not be empty")
         with self._lock:
             self.connect()
-            # Launch Safari with URL argument; deep-links fall back gracefully if needed
             res = self._runner.call(
                 self._async_launch_url(target_url),
                 timeout=20.0,
@@ -924,72 +1062,116 @@ class NativeSession:
         from pymobiledevice3.remote.core_device.app_service import AppServiceService
 
         async with AppServiceService(self._rsd) as svc:
-            return await svc.launch_application(
-                "com.apple.mobilesafari",
-                arguments=["-u", url],
-                kill_existing=False,
-            )
+            # launch_application() cannot pass an address on; the iPhone says yes to other ways and opens nothing
+            return await svc.invoke("com.apple.coredevice.feature.launchapplication", {
+                "applicationSpecifier": {"bundleIdentifier": {"_0": "com.apple.mobilesafari"}},
+                "options": {
+                    "arguments": [], "environmentVariables": {}, "standardIOUsesPseudoterminals": True,
+                    "startStopped": False, "terminateExisting": False, "user": {"shortName": "mobile"},
+                    "payloadURL": {"relative": url}, "platformSpecificOptions": plistlib.dumps({}),
+                },
+                "standardIOIdentifiers": {},
+            })
 
-    def list_elements(
-        self,
-        filter_text: str = "",
-        limit: int = 150,
-        timeout: float = 8.0,
-    ) -> list[dict[str, Any]]:
-        """Read on-screen accessibility elements via AccessibilityAudit (closes HID first)."""
+    def list_elements(self, filter_text: str = "", limit: int = 150, timeout: float = 8.0) -> ElementList:
+        """The elements on the screen, alerts included, with their frames. Nothing moves on the iPhone."""
         with self._lock:
             self.connect()
-            # Close HID/media stream before reading AX so lockscreen & overlays are visible
-            self.close_hid()
-            return self._runner.call(
-                self._async_list_elements(filter_text, max(1, min(400, int(limit))), float(timeout)),
-                timeout=float(timeout) + 8.0,
-            )
+            limit, timeout = max(1, min(400, int(limit))), max(1.0, float(timeout))
+            elements, truncated = self._runner.call(self._async_read_screen(timeout), timeout=timeout + 15.0)
+            self._arm_hid_timer()
+        if not elements:
+            return ElementList()
+        _, _, width, height = elements[0].frame or (0, 0, *(self.point_size or (math.inf, math.inf)))
+        entries = [element_entry(e, width, height) for e in elements[1:]]
+        hits = [e for e in entries if e is not None and element_contains(e, filter_text)]
+        found = ElementList(hits[:limit])
+        found.truncated = "limit" if len(hits) > limit else truncated
+        return found
 
-    async def _async_list_elements(self, filter_text: str, limit: int, timeout: float) -> list[dict[str, Any]]:
-        from pymobiledevice3.services.accessibilityaudit import AccessibilityAudit
+    async def _async_read_screen(self, timeout: float) -> tuple[list[axtree.Element], str | None]:
+        """The app in front (its own element first), then what iOS shows over it."""
+        for last in (False, True):
+            try:
+                if self._ax is None or self._ax.closed:
+                    await self._async_close_ax()
+                    self._ax = await axtree.AXTree.open(self._rsd)
+                app = await self._ax.frontmost_app()
+                elements, truncated = await self._ax.walk(app, timeout=timeout)
+            except Exception as exc:
+                await self._async_close_ax()
+                if last:
+                    raise NativeError(f"Could not read the screen: {exc}") from exc
+                continue
+            if len(elements) > 1 or last:
+                break
+            # The lock screen reads empty while a touch session is open, and so does everything on a
+            # connection that was open when the iPhone was locked.
+            await self._async_close_ax()
+            await self._async_close_hid()
+            await asyncio.sleep(0.4)
 
-        items: list[dict[str, Any]] = []
-        fq = (filter_text or "").strip().lower()
-        deadline = time.monotonic() + timeout
+        others = {e.ref[0] for e in elements} - {app[0]}
+        with contextlib.suppress(Exception):  # the screen itself was read; do without the rest
+            if not others <= self._processes.keys() or "SpringBoard" not in self._processes.values():
+                await self._async_list_processes()
+        axtree.place(elements, {p for p in others if self._processes.get(p, "").startswith("com.apple.WebKit.WebContent")})
+        springboard = next((p for p, name in self._processes.items() if name == "SpringBoard"), app[0])
+        if springboard != app[0] and truncated is None:
+            try:
+                over, truncated = await self._ax.walk(await self._ax.app(springboard, timeout=1.5), timeout=2.0)
+                axtree.place(over)
+                elements += [e for e in over[1:] if not e.traits & axtree.STATUS_BAR]
+            except Exception as exc:
+                log.debug("nothing read over the app: %s", exc)
+                self._processes.clear()
+                await self._async_close_ax()  # its answer may still come
+        if truncated == "timeout":
+            await self._async_close_ax()
+        return elements, truncated
 
-        async with AccessibilityAudit(self._rsd) as ax:
-            async for focus in ax.iter_elements():
-                if time.monotonic() > deadline or len(items) >= limit:
-                    break
-                entry: dict[str, Any] = {
-                    "label": focus.caption or "",
-                    "caption": focus.caption or "",
-                    "spoken_description": focus.spoken_description or "",
-                    "platform_identifier": focus.platform_identifier,
-                    "id": focus.estimated_uid,
-                }
-                elem = focus.element
-                if elem is not None:
-                    with contextlib.suppress(Exception):
-                        attrs = await ax.element_attributes(
-                            elem.identifier,
-                            ["Label", "Identifier", "Value", "Frame", "Traits"],
-                        )
-                        if attrs.get("Label"):
-                            entry["label"] = str(attrs["Label"])
-                        if attrs.get("Identifier"):
-                            entry["id"] = str(attrs["Identifier"])
-                        if attrs.get("Value") is not None:
-                            entry["value"] = str(attrs["Value"])
-                        if attrs.get("Traits"):
-                            entry["type"] = str(attrs["Traits"])
-                        rect = parse_frame_rect(attrs.get("Frame"))
-                        if rect is not None:
-                            rx, ry, rw, rh = rect
-                            entry["frame"] = {"x": rx, "y": ry, "width": rw, "height": rh}
-                            entry["point"] = [round(rx + rw / 2.0, 1), round(ry + rh / 2.0, 1)]
-                if fq:
-                    hay = " ".join(str(entry.get(k) or "") for k in ("label", "caption", "spoken_description", "id", "value", "type")).lower()
-                    if fq not in hay:
-                        continue
-                items.append(entry)
-        return items
+    async def _async_list_processes(self) -> None:
+        from pymobiledevice3.remote.core_device.app_service import AppServiceService
+
+        async with AppServiceService(self._rsd) as svc:
+            procs = await svc.list_processes()
+        self._processes = {p["processIdentifier"]: _extract_exec_url(p.get("executableURL")).rsplit("/", 1)[-1]
+                           for p in procs}
+
+    async def _async_covering(self, entry: dict[str, Any]) -> str | None:
+        """What a tap on ``entry`` would hit instead of it; None if nothing (or iOS cannot tell)."""
+        try:
+            ref = await self._ax.at(*entry["point"])
+            top = (await self._ax.walk(ref, limit=1))[0] if ref else []
+        except Exception:
+            await self._async_close_ax()
+            return None
+        if not top:
+            return None
+        a, b, f = top[0].label.lower(), entry["label"].lower(), entry["frame"]
+        if (a and a in b) or (b and b in a):
+            return None
+        x, y, w, h = top[0].frame or (0, 0, 0, 0)
+        if x >= f["x"] - 2 and y >= f["y"] - 2 and x + w <= f["x"] + f["width"] + 2 and y + h <= f["y"] + f["height"] + 2:
+            return None  # a part of it, such as its icon
+        return top[0].label or top[0].kind
+
+    def _settled_elements(self) -> ElementList:
+        """The elements once nothing moves any more (a list that rolls on, a page sliding in)."""
+        previous = None
+        for _ in range(8):
+            elements = self.list_elements(limit=400)
+            now = [(e.get("label"), e.get("point")) for e in elements]
+            if now == previous:
+                break
+            previous = now
+            time.sleep(0.08)
+        return elements
+
+    def _scroll_page(self, direction: str, x: float) -> None:
+        _, ph = self._ensure_point_size()
+        y1, y2 = (0.8, 0.3) if direction == "down" else (0.3, 0.8)
+        self.swipe(x, ph * y1, x, ph * y2, duration=0.5)
 
     def tap_element(
         self,
@@ -1011,53 +1193,33 @@ class NativeSession:
             self.connect()
             pw, ph = self._ensure_point_size()
             scrolls_done = 0
+            moved = 0
             max_scrolls = max(0, min(15, int(max_scrolls)))
             while True:
-                elements = self.list_elements(limit=200, timeout=8.0)
+                elements = self._settled_elements()
                 hit = match_element(elements, text=text, kind=kind, element_id=element_id, match=match, index=index)
-                if hit is not None:
-                    pt = hit.get("point")
-                    if isinstance(pt, (list, tuple)) and len(pt) == 2:
-                        self.tap(float(pt[0]), float(pt[1]))
+                if hit is not None and hit.get("point"):
+                    over = self._runner.call(self._async_covering(hit), timeout=10.0)
+                    if over is None:
+                        self.tap(*hit["point"])
                         return {"ok": True, "element": hit, "scrolls": scrolls_done, "method": "hid_tap"}
-                    # Fall back to AccessibilityAudit perform_press if no frame coordinate was returned
-                    ident = hit.get("platform_identifier")
-                    if ident:
-                        if isinstance(ident, (bytes, bytearray)):
-                            ident_bytes = bytes(ident)
-                        elif isinstance(ident, str):
-                            try:
-                                ident_bytes = bytes.fromhex(ident)
-                            except ValueError:
-                                raise NativeError(
-                                    f"Element matched {hit.get('label')!r} but platform_identifier is not valid hex"
-                                ) from None
-                        else:
-                            raise NativeError(
-                                f"Element matched {hit.get('label')!r} but has unsupported platform_identifier"
-                            )
-                        self._runner.call(self._async_press_ax(ident_bytes), timeout=10.0)
-                        return {"ok": True, "element": hit, "scrolls": scrolls_done, "method": "ax_press"}
-                    if not direction or scrolls_done >= max_scrolls:
-                        raise NativeError(
-                            f"Element matched {hit.get('label')!r} but has no coordinates or identifier"
-                        )
-
+                    if moved >= 2:
+                        raise NativeError(f"{hit['label']!r} is covered by {over!r}; nothing was tapped")
+                    # under a floating bar: bring it to the middle
+                    way = max(-0.3, min(0.3, 0.5 - hit["point"][1] / ph))
+                    self.swipe(pw * 0.5, ph * (0.5 - way / 2), pw * 0.5, ph * (0.5 + way / 2), duration=0.5)
+                    moved += 1
+                    continue
                 if not direction or scrolls_done >= max_scrolls:
-                    raise NativeError(f"Element not found (text={text!r}, kind={kind!r}, id={element_id!r})")
-
-                if direction == "down":
-                    self.swipe(pw * 0.5, ph * 0.72, pw * 0.5, ph * 0.35, duration=0.35)
-                else:
-                    self.swipe(pw * 0.5, ph * 0.35, pw * 0.5, ph * 0.72, duration=0.35)
+                    if hit is not None:
+                        raise NativeError(f"{hit['label']!r} is there, but iOS does not say where. Take a screenshot "
+                                          "and use iphone_tap with its coordinates")
+                    raise NativeError(
+                        f"Element not found (text={text!r}, kind={kind!r}, id={element_id!r}){_unread(elements)}"
+                        + ("" if direction else "; if it may be further down the list, set scroll to 'down'")
+                    )
+                self._scroll_page(direction, pw * 0.5)
                 scrolls_done += 1
-                time.sleep(0.35)
-
-    async def _async_press_ax(self, identifier: bytes):
-        from pymobiledevice3.services.accessibilityaudit import AccessibilityAudit
-
-        async with AccessibilityAudit(self._rsd) as ax:
-            await ax.perform_press(identifier)
 
     def wait_for(
         self,
@@ -1074,15 +1236,15 @@ class NativeSession:
             raise ValueError(f"state must be 'appeared' or 'disappeared', got {state!r}")
         deadline = time.monotonic() + max(0.5, min(30.0, float(timeout)))
         while True:
-            elements = self.list_elements(limit=200, timeout=5.0)
+            elements = self.list_elements(limit=400)
             hit = match_element(elements, text=text, kind=kind, element_id=element_id, match=match, index=0)
             if mode == "appeared" and hit is not None:
                 return {"ok": True, "state": "appeared", "element": hit}
-            if mode == "disappeared" and hit is None:
+            if mode == "disappeared" and hit is None and not getattr(elements, "truncated", None):
                 return {"ok": True, "state": "disappeared"}
             if time.monotonic() >= deadline:
-                raise NativeError(f"Timed out waiting for element to be {mode} (text={text!r})")
-            time.sleep(0.4)
+                raise NativeError(f"Timed out waiting for element to be {mode} (text={text!r}){_unread(elements)}")
+            time.sleep(0.2)
 
     def scroll_collect(
         self,
@@ -1111,7 +1273,7 @@ class NativeSession:
             matched = None
 
             for step in range(max_scrolls + 1):
-                page = self.list_elements(limit=400, timeout=6.0)
+                page = self._settled_elements()
                 fresh = dedupe_elements([], page, previous)
                 previous = page
                 collected = (collected + [e for e in fresh if element_contains(e, filter_text)])[:limit]
@@ -1130,11 +1292,7 @@ class NativeSession:
                 if step >= max_scrolls:
                     break
 
-                if direction == "down":
-                    self.swipe(sx, ph * 0.72, sx, ph * 0.35, duration=0.35)
-                else:
-                    self.swipe(sx, ph * 0.35, sx, ph * 0.72, duration=0.35)
-                time.sleep(0.35)
+                self._scroll_page(direction, sx)
 
             return {
                 "elements": collected,

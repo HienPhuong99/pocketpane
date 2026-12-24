@@ -22,6 +22,21 @@ def _make_png(w: int, h: int, color=(10, 20, 30)) -> bytes:
 
 
 class NativeHelpersTest(unittest.TestCase):
+    def test_accents_of_file_names_are_joined(self):
+        element = native.axtree.Element((1, 1, False), None, "A\u0309nh thu\u031b\u0309.jpg", "", "", "Cell", 0, True, False, None, [])
+        entry = native.element_entry(element, 440, 956)
+        self.assertTrue(native.element_contains(entry, "Ảnh thử"))
+
+    def test_open_url_hands_the_address_to_safari_itself(self):
+        service = mock.AsyncMock()
+        service.__aenter__.return_value = service
+        with mock.patch("pymobiledevice3.remote.core_device.app_service.AppServiceService", return_value=service):
+            asyncio.run(native.NativeSession(udid="A")._async_launch_url("http://10.0.0.2/x"))
+        feature, request = service.invoke.await_args.args
+        self.assertEqual(feature, "com.apple.coredevice.feature.launchapplication")
+        self.assertEqual(request["options"]["payloadURL"], {"relative": "http://10.0.0.2/x"})
+        self.assertFalse(request["options"]["terminateExisting"])  # keeps the user's tabs as they are
+
     def test_infer_screen_points_known_and_fallback(self):
         self.assertEqual(native.infer_screen_points(1290, 2796, "iPhone16,2"), (430, 932, 3.0))
         self.assertEqual(native.infer_screen_points(2796, 1290, "iPhone16,2"), (932, 430, 3.0))
@@ -106,8 +121,8 @@ class NativeSessionMockTest(unittest.TestCase):
                 async def multi_tap(self, positions, hold=0.05):
                     events.append(("multi_tap", positions, round(hold, 2)))
 
-                async def multi_drag(self, paths, steps=30, duration=0.6):
-                    events.append(("multi_drag", paths, steps, round(duration, 2)))
+                async def send_multitouch(self, contacts):
+                    events.append(("touch", *contacts[0]))
 
                 async def create_keyboard_service(self):
                     events.append(("create_kb",))
@@ -147,35 +162,22 @@ class NativeSessionMockTest(unittest.TestCase):
             with mock.patch.dict(sys.modules, {"pymobiledevice3.remote.core_device.pasteboard_service": fake_pb_mod}):
                 sess.tap(215, 466, count=2)
                 sess.long_press(100, 100, seconds=1.2)
-                sess.swipe(50, 500, 50, 200, duration=0.4, steps=10)
+                sess.swipe(50, 500, 50, 200, duration=0.4)
                 sess.type_text("Xin chào\n")
 
             self.assertTrue(any(e[0] == "multi_tap" and e[1] == [(32768, 32768)] for e in events))
             self.assertTrue(any(e[0] == "multi_tap" and e[2] == 1.2 for e in events))
-            self.assertTrue(any(e[0] == "multi_drag" for e in events))
+            ys = [e[3] for e in events if e[0] == "touch"]
+            self.assertEqual((ys[0], ys[-1]), (native.pt_to_hid(50, 500, 430, 932)[1], native.pt_to_hid(50, 200, 430, 932)[1]))
+            self.assertEqual(ys, sorted(ys, reverse=True))
+            self.assertGreater(len(ys), 20)  # smooth
+            self.assertGreater(ys[-4] - ys[-3], ys[1] - ys[2])  # a flick is fastest when the finger lifts
+            self.assertEqual([e[4] for e in events if e[0] == "touch"], [True] * (len(ys) - 1) + [False])
             # Clipboard set to Vietnamese text then restored to OLD_CLIP
             self.assertEqual(pb_log, ["Xin chào", "OLD_CLIP"])
             # Cmd+V followed by release and Enter
             self.assertIn(("send_keyboard", 42, (227, 25)), events)
             self.assertIn(("send_keyboard", 42, (40,)), events)
-        finally:
-            sess.close()
-
-    def test_list_elements_closes_hid_first(self):
-        sess = self._make_fake_session()
-        try:
-            order = []
-            sess._hid = object()
-            sess.close_hid = lambda: order.append("close_hid")
-
-            async def fake_list(filter_text, limit, timeout):
-                order.append("list_ax")
-                return [{"label": "Settings", "point": [100, 200]}]
-
-            sess._async_list_elements = fake_list
-            res = sess.list_elements()
-            self.assertEqual(order, ["close_hid", "list_ax"])
-            self.assertEqual(res[0]["label"], "Settings")
         finally:
             sess.close()
 
