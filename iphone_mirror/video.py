@@ -84,7 +84,7 @@ class VideoDecoder(threading.Thread):
         self.decoded = 0  # frames decoded
         self.dropped = 0  # access units dropped because the queue was full
         self._codec = None
-        self._stop = False
+        self._stopping = False
 
     def submit(self, data: bytes):
         if data:
@@ -100,7 +100,7 @@ class VideoDecoder(threading.Thread):
         self.submit(None)
 
     def stop(self):
-        self._stop = True
+        self._stopping = True
         self.submit(b"")
 
     def _new_codec(self):
@@ -113,9 +113,9 @@ class VideoDecoder(threading.Thread):
         return c
 
     def run(self):
-        while not self._stop:
+        while not self._stopping:
             data = self.q.get()
-            if self._stop:
+            if self._stopping:
                 break
             if data is None:  # a new stream starts
                 self._codec = None
