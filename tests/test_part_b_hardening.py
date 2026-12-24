@@ -394,6 +394,16 @@ class DeviceManagerHardeningTest(unittest.TestCase):
             self.assertIs(s_same, s1)
             self.assertEqual(n_cls.call_count, 1)
 
+            # list_devices and doctor must also report/check active session A (not index-0 B)
+            with mock.patch.object(usb, "usbmuxd_reachable", return_value=True), \
+                    mock.patch.object(usb, "list_devices", return_value=[dev_b, dev_a]):
+                listing = mgr.list_devices()
+                self.assertEqual(listing["selected_udid"], "U-A")
+                with mock.patch.object(usb, "developer_mode_enabled", return_value=True), \
+                        mock.patch.object(usb, "find_wda_bundle", return_value=None):
+                    doc = mgr.doctor()
+                self.assertEqual(doc["udid"], "U-A")
+
             # Unplugging A closes session and raises once; next call switches to B
             with mock.patch.object(usb, "list_devices", return_value=[dev_b]):
                 with self.assertRaisesRegex(usb.UsbError, "U-A"):
@@ -498,14 +508,17 @@ class McpHardeningTest(unittest.TestCase):
     def test_serve_rejects_nan_json_constant_without_crashing(self):
         inp = io.StringIO(
             '{"id": NaN, "method": "ping"}\n'
+            '{"id": 1e999, "method": "ping"}\n'
             + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n"
         )
         out = io.StringIO()
         self.server.serve(stdin=inp, stdout=out)
         lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 3)
         self.assertEqual(lines[0]["error"]["code"], -32700)
-        self.assertEqual(lines[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
+        self.assertEqual(lines[1]["error"]["code"], -32603)
+        self.assertIsNone(lines[1]["id"])
+        self.assertEqual(lines[2], {"jsonrpc": "2.0", "id": 2, "result": {}})
 
     def test_serve_handles_broken_pipe_and_oserror_cleanly(self):
         inp = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n")

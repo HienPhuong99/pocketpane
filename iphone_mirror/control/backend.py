@@ -458,6 +458,9 @@ class DeviceManager:
         self._session_kind: str | None = None
         self._lock = threading.RLock()
 
+    def _active_udid(self) -> str | None:
+        return self.selected_udid or (self._session.udid if self._session is not None else None)
+
     def _wanted_backend(self, ios_version: str | None) -> str:
         mode = (self.backend_override or os.environ.get("POCKETPANE_IOS_BACKEND") or "auto").strip().lower()
         if mode in ("native", "wda"):
@@ -468,12 +471,13 @@ class DeviceManager:
 
     def list_devices(self) -> dict[str, Any]:
         """List USB-connected iOS devices and whether usbmuxd is reachable."""
+        active_udid = self._active_udid()
         reachable = usb.usbmuxd_reachable()
         if not reachable:
             return {
                 "usbmuxd_reachable": False,
                 "devices": [],
-                "selected_udid": self.selected_udid,
+                "selected_udid": active_udid,
                 "message": usb.MSG_NO_USBMUXD,
             }
         try:
@@ -482,7 +486,7 @@ class DeviceManager:
             return {
                 "usbmuxd_reachable": True,
                 "devices": [],
-                "selected_udid": self.selected_udid,
+                "selected_udid": active_udid,
                 "error": str(exc),
             }
 
@@ -500,7 +504,7 @@ class DeviceManager:
         return {
             "usbmuxd_reachable": True,
             "devices": enriched,
-            "selected_udid": self.selected_udid or (enriched[0]["udid"] if enriched else None),
+            "selected_udid": active_udid or (enriched[0]["udid"] if enriched else None),
         }
 
     def select_device(self, udid: str) -> dict[str, Any]:
@@ -520,7 +524,7 @@ class DeviceManager:
 
     def doctor(self) -> dict[str, Any]:
         """Run USB diagnostics and explain native iOS 27+ vs WDA readiness."""
-        rep = setup.check(udid=self.selected_udid)
+        rep = setup.check(udid=self._active_udid())
         ios_ver = str((rep.device or {}).get("ProductVersion") or "")
         ios_tuple = usb.parse_version(ios_ver)
         native_eligible = ios_tuple >= NATIVE_IOS_MIN

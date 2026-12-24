@@ -120,9 +120,8 @@ class McpStdioServer:
                 try:
                     payload = json.dumps(resp, ensure_ascii=False, allow_nan=False) + "\n"
                 except ValueError as exc:
-                    err_id = resp.get("id") if isinstance(resp, dict) else None
                     payload = json.dumps(
-                        _json_error(err_id, -32603, f"Internal error: {exc}"),
+                        _json_error(None, -32603, f"Internal error: {exc}"),
                         ensure_ascii=False,
                         allow_nan=False,
                     ) + "\n"
