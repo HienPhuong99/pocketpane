@@ -7,6 +7,7 @@ tap, swipe, type, press hardware buttons, and launch/terminate apps directly.
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import io
 import logging
@@ -318,6 +319,8 @@ def match_element(
     match_mode = (match or "auto").strip().lower()
     if match_mode not in ("auto", "exact", "contains"):
         raise ValueError(f"unsupported match mode: {match!r}")
+    if not (kind_q or id_q or text_q):  # would match whatever happens to be first on the screen
+        raise ValueError("give at least one of: text, kind, id")
 
     filtered: list[dict[str, Any]] = []
     for el in elements:
@@ -356,31 +359,58 @@ def match_element(
     return hits[index] if 0 <= index < len(hits) else None
 
 
-def dedupe_elements(existing: list[dict[str, Any]], new_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Merge UI element snapshots preserving discovery order without duplicates."""
-    out = list(existing)
-    seen = {
-        (
-            str(e.get("platform_identifier") or ""),
-            str(e.get("id") or ""),
-            str(e.get("label") or e.get("caption") or ""),
-            str(e.get("value") or ""),
-            tuple(e.get("point") or ()),
-        )
-        for e in out
-    }
-    for item in new_items:
-        key = (
-            str(item.get("platform_identifier") or ""),
-            str(item.get("id") or ""),
-            str(item.get("label") or item.get("caption") or ""),
-            str(item.get("value") or ""),
-            tuple(item.get("point") or ()),
-        )
-        if key not in seen:
-            seen.add(key)
-            out.append(item)
-    return out
+def element_contains(el: dict[str, Any], text: str) -> bool:
+    """The filter of list_elements, for elements that were read without it."""
+    fields = ("type", "label", "caption", "name", "spoken_description", "id", "value")
+    return text.strip().lower() in " ".join(str(el.get(k) or "") for k in fields).lower()
+
+
+def _element_key(el: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(
+        str(v or "")
+        for v in (el.get("platform_identifier"), el.get("id"), el.get("label") or el.get("caption"), el.get("value"))
+    )
+
+
+def dedupe_elements(
+    existing: list[dict[str, Any]],
+    new_items: list[dict[str, Any]],
+    previous: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Append the elements of ``new_items`` that were not on the ``previous`` screen (default:
+    ``existing``). Scrolling moves the elements that stay visible, so the distance is read from
+    those that occur once on both screens. Equal rows ("Edit", "Edit", ...) are thus kept apart.
+    Pass whole screens: a filtered one may have nothing left to read the distance from."""
+    before: dict[tuple, list] = {}
+    for el in existing if previous is None else previous:
+        before.setdefault(_element_key(el), []).append(el.get("point"))
+    times = collections.Counter(_element_key(el) for el in new_items)
+    moves: collections.Counter = collections.Counter()
+    for el in new_items:
+        key, pt = _element_key(el), el.get("point")
+        old = before.get(key, ())
+        if pt and times[key] == 1 and len(old) == 1 and old[0]:
+            dy = round(pt[1] - old[0][1])
+            if abs(dy) > 2:  # else it does not scroll; either direction: lists bounce at the end
+                moves[dy] += 1
+
+    def seen(el: dict[str, Any], dy: float, tolerance: float) -> bool:
+        """Whether ``el`` was ``dy`` away on the previous screen; each old element counts once."""
+        pt, old = el.get("point"), before.get(_element_key(el), [])
+        for i, o in enumerate(old):
+            if (not pt and not o) or (
+                pt and o and abs(pt[0] - o[0]) <= 2 and abs(pt[1] - o[1] - dy) <= tolerance
+            ):
+                del old[i]
+                return True
+        return False
+
+    left = list(new_items)
+    if moves:
+        shift = moves.most_common(1)[0][0]
+        left = [e for e in left if not seen(e, shift, max(2.0, ((e.get("frame") or {}).get("height") or 0) / 2))]
+    # what is left is new, or does not scroll (title, tab bar)
+    return existing + [e for e in left if not seen(e, 0, 2.0)]
 
 
 class _AsyncLoop:
@@ -399,8 +429,24 @@ class _AsyncLoop:
         self._loop.run_forever()
 
     def call(self, coro, timeout: float = 60.0):
-        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return fut.result(timeout=timeout)
+        ended = threading.Event()
+
+        async def run():
+            try:
+                return await coro
+            finally:
+                ended.set()
+
+        fut = asyncio.run_coroutine_threadsafe(run(), self._loop)
+        try:
+            return fut.result(timeout=timeout)
+        except TimeoutError:
+            if fut.done():
+                raise  # raised by the command itself
+            fut.cancel()  # or it would go on typing / tapping behind the next command
+            ended.wait(3.0)  # until it has released the keys
+            raise NativeError(f"The iPhone did not finish within {timeout:g} s; the command was stopped "
+                              "and may have been carried out in part") from None
 
     def stop(self):
         if self._loop.is_running():
@@ -694,7 +740,9 @@ class NativeSession:
         normalized = str(text).replace("\r\n", "\n").replace("\r", "\n")
         with self._lock:
             self.connect()
-            self._runner.call(self._async_type_text(normalized), timeout=25.0)
+            # every line and every backspace is a key press of its own
+            keys = normalized.count("\n") + normalized.count("\b")
+            self._runner.call(self._async_type_text(normalized), timeout=25.0 + 0.6 * keys)
             self._arm_hid_timer()
             return {"ok": True, "length": len(normalized)}
 
@@ -744,18 +792,20 @@ class NativeSession:
                             await hid.send_keyboard(kb_id, ())
                             await asyncio.sleep(0.10)
                 finally:
+                    with contextlib.suppress(Exception):
+                        await hid.send_keyboard(kb_id, ())  # stopped half-way: no key may stay down
                     if previous_pb is not None:
                         with contextlib.suppress(Exception):
                             await pb.set_text(previous_pb)
         else:
-            for part in parts:
-                if part == "\n":
-                    await hid.send_keyboard(kb_id, (KEY_ENTER,))
-                    await asyncio.sleep(0.03)
-                    await hid.send_keyboard(kb_id, ())
-                elif part == "\b":
-                    await hid.send_keyboard(kb_id, (KEY_BACKSPACE,))
-                    await asyncio.sleep(0.03)
+            try:
+                for part in parts:
+                    if part:
+                        await hid.send_keyboard(kb_id, (KEY_ENTER if part == "\n" else KEY_BACKSPACE,))
+                        await asyncio.sleep(0.03)
+                        await hid.send_keyboard(kb_id, ())
+            finally:
+                with contextlib.suppress(Exception):
                     await hid.send_keyboard(kb_id, ())
 
     def press_button(self, button: str) -> dict[str, Any]:
@@ -1056,13 +1106,15 @@ class NativeSession:
             limit = max(1, min(150, int(limit)))
 
             collected: list[dict[str, Any]] = []
+            previous: list[dict[str, Any]] = []
             reason = "max_scrolls"
             matched = None
 
             for step in range(max_scrolls + 1):
-                page = self.list_elements(filter_text=filter_text, limit=limit, timeout=6.0)
-                prev_len = len(collected)
-                collected = dedupe_elements(collected, page)[:limit]
+                page = self.list_elements(limit=400, timeout=6.0)
+                fresh = dedupe_elements([], page, previous)
+                previous = page
+                collected = (collected + [e for e in fresh if element_contains(e, filter_text)])[:limit]
 
                 if until:
                     matched = match_element(page, text=until, match="auto")
@@ -1072,7 +1124,7 @@ class NativeSession:
                 if len(collected) >= limit:
                     reason = "limit"
                     break
-                if step > 0 and len(collected) == prev_len:
+                if step > 0 and not fresh:
                     reason = "end"
                     break
                 if step >= max_scrolls:
