@@ -184,7 +184,7 @@ def apple_actions(build=None):
     return [A_GET_APPLE, A_GET_ITUNES] if build >= APPLE_DEVICES_MIN_BUILD else [A_GET_ITUNES]
 
 
-def check(cancel=None, now=None) -> Report:
+def check(cancel=None, now=None, udid=None) -> Report:
     """Run every check, stopping at the first failure (later steps stay TODO)."""
     steps = [Step(k) for k in TITLES]
     report = Report(steps)
@@ -215,12 +215,26 @@ def check(cancel=None, now=None) -> Report:
     if not devices:
         s["device"].state, s["device"].detail = FAIL, usb.MSG_NO_DEVICE
         return done()
-    dev = report.device = devices[0]
-    udid = report.udid = dev.get("Identifier") or dev.get("UniqueDeviceID")
+    if udid:
+        dev = next(
+            (d for d in devices if (d.get("Identifier") or d.get("UniqueDeviceID")) == udid),
+            None,
+        )
+        if dev is None:
+            s["device"].state = FAIL
+            s["device"].detail = f"iPhone with UDID {udid} is not connected on USB."
+            return done()
+        report.device = dev
+        udid = report.udid = dev.get("Identifier") or dev.get("UniqueDeviceID")
+        s["device"].state = OK
+        s["device"].detail = device_line(dev)
+    else:
+        dev = report.device = devices[0]
+        udid = report.udid = dev.get("Identifier") or dev.get("UniqueDeviceID")
+        s["device"].state = OK
+        s["device"].detail = device_line(dev) + ("  (several iPhones connected: the first one is used)"
+                                                 if len(devices) > 1 else "")
     ios = usb.parse_version(dev.get("ProductVersion"))
-    s["device"].state = OK
-    s["device"].detail = device_line(dev) + ("  (several iPhones connected: the first one is used)"
-                                             if len(devices) > 1 else "")
 
     if ios[0] and ios[0] < 16:
         s["dev_mode"].state, s["dev_mode"].detail = SKIP, f"Not needed on iOS {ios[0]}."

@@ -373,9 +373,9 @@ class UsbSession:
     close() may be called from any thread at any time; a bring_up() in progress then stops
     within a fraction of a second with Cancelled, and nothing is left running."""
 
-    def __init__(self):
+    def __init__(self, udid=None):
         self.procs = []  # (name, Popen, log file)
-        self.udid = None
+        self.udid = udid
         self.device = {}
         self.ios = (0, 0)
         self.bundle = None
@@ -392,15 +392,25 @@ class UsbSession:
     def closed(self):
         return self._closed.is_set()
 
-    def bring_up(self, progress=lambda msg: None, wait=90):
+    def bring_up(self, progress=lambda msg: None, wait=90, udid=None):
         cancel = self._closed
         progress("Looking for the iPhone on USB...")
         devices = list_devices(cancel=cancel)
         if not devices:
             raise UsbError(MSG_NO_DEVICE)
-        if len(devices) > 1:
-            log.info("%d iPhones on USB, using the first one", len(devices))
-        self.device = devices[0]
+        want = udid or self.udid
+        if want:
+            target = next(
+                (d for d in devices if (d.get("Identifier") or d.get("UniqueDeviceID")) == want),
+                None,
+            )
+            if target is None:
+                raise UsbError(f"iPhone with UDID {want} is not connected on USB.")
+            self.device = target
+        else:
+            if len(devices) > 1:
+                log.info("%d iPhones on USB, using the first one", len(devices))
+            self.device = devices[0]
         self.udid = self.device.get("Identifier") or self.device.get("UniqueDeviceID")
         if not self.udid:
             raise UsbError("usbmuxd reported an iPhone without a UDID")
@@ -424,24 +434,28 @@ class UsbSession:
         if not self.bundle:
             raise UsbError(MSG_NO_WDA)
 
-        progress("Starting WebDriverAgent on the iPhone...")
-        self._spawn("wda_runner", xcuitest_args(self.bundle, self.udid, self.ios))
-        self.local_port = free_port()
-        self._spawn("wda_forward", forward_args(self.local_port, self.udid))
+        try:
+            progress("Starting WebDriverAgent on the iPhone...")
+            self._spawn("wda_runner", xcuitest_args(self.bundle, self.udid, self.ios))
+            self.local_port = free_port()
+            self._spawn("wda_forward", forward_args(self.local_port, self.udid))
 
-        progress("Waiting for WebDriverAgent to answer...")
-        deadline = time.monotonic() + wait
-        while True:
-            url = self.base_url
-            if wda_ready(url):
-                return url
-            self.check()
-            if time.monotonic() > deadline:
-                break
-            if cancel.wait(1):
-                raise Cancelled()
-        text = self.read_log("wda_runner")
-        raise UsbError(explain(text) or MSG_WDA_TIMEOUT + "\n" + _tail(text))
+            progress("Waiting for WebDriverAgent to answer...")
+            deadline = time.monotonic() + wait
+            while True:
+                url = self.base_url
+                if wda_ready(url):
+                    return url
+                self.check()
+                if time.monotonic() > deadline:
+                    break
+                if cancel.wait(1):
+                    raise Cancelled()
+            text = self.read_log("wda_runner")
+            raise UsbError(explain(text) or MSG_WDA_TIMEOUT + "\n" + _tail(text))
+        except BaseException:
+            self.close()
+            raise
 
     def check(self):
         """Raise UsbError if the session was closed or one of its processes has exited."""

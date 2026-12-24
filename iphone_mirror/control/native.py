@@ -10,9 +10,11 @@ import asyncio
 import contextlib
 import io
 import logging
+import math
 import re
 import threading
 import time
+import urllib.parse
 from typing import Any
 
 from PIL import Image
@@ -77,14 +79,110 @@ def infer_screen_points(pixel_w: int, pixel_h: int, product_type: str = "") -> t
     return max(1, round(pixel_w / scale)), max(1, round(pixel_h / scale)), scale
 
 
+def _require_finite(value: Any, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number")
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a finite number") from None
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be a finite number")
+    return num
+
+
+def _normalize_url_path(raw: str) -> str:
+    s = raw.strip()
+    if s.startswith("file://"):
+        s = s[7:]
+    s = urllib.parse.unquote(s).rstrip("/")
+    if s.startswith("/private/"):
+        s = s[8:]
+    return s
+
+
+def _extract_exec_url(val: Any) -> str:
+    if isinstance(val, dict):
+        raw = val.get("relative") or val.get("path") or ""
+        return _normalize_url_path(raw) if isinstance(raw, str) else ""
+    if isinstance(val, str):
+        return _normalize_url_path(val)
+    return ""
+
+
+def _match_app_processes(
+    apps: list[dict[str, Any]],
+    procs: list[dict[str, Any]],
+    bundle_id: str,
+) -> list[int]:
+    """Return deduplicated PIDs belonging to ``bundle_id`` without matching display names."""
+    bundle_prefixes: set[str] = set()
+    exec_paths: set[str] = set()
+    exec_basenames: set[str] = set()
+
+    for app in apps:
+        if not isinstance(app, dict):
+            continue
+        if (app.get("bundleIdentifier") or app.get("CFBundleIdentifier")) != bundle_id:
+            continue
+        exec_path = _extract_exec_url(app.get("executableURL"))
+        if exec_path:
+            if "/" in exec_path:
+                exec_paths.add(exec_path)
+            base = exec_path.rsplit("/", 1)[-1]
+            if base and not base.endswith(".app"):
+                exec_basenames.add(base)
+        for key in ("bundleURL", "path"):
+            bpath = _extract_exec_url(app.get(key))
+            if bpath:
+                bundle_prefixes.add(bpath)
+                tail = bpath.rsplit("/", 1)[-1]
+                if tail.endswith(".app"):
+                    stem = tail[:-4]
+                    if stem:
+                        exec_basenames.add(stem)
+
+    has_known_paths = bool(exec_paths or bundle_prefixes)
+    matched: list[int] = []
+    seen_pids: set[int] = set()
+    bundle_marker = f"/{bundle_id}.app/"
+    bundle_suffix = f"/{bundle_id}"
+
+    for proc in procs:
+        if not isinstance(proc, dict):
+            continue
+        pid = proc.get("processIdentifier")
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid in seen_pids:
+            continue
+        proc_url = _extract_exec_url(proc.get("executableURL"))
+        if not proc_url:
+            continue
+        proc_base = proc_url.rsplit("/", 1)[-1]
+        is_match = (
+            proc_url in exec_paths
+            or any(proc_url == p or proc_url.startswith(p + "/") for p in bundle_prefixes)
+            or bundle_marker in proc_url
+            or proc_url.endswith(bundle_suffix)
+            or (not has_known_paths and proc_base in exec_basenames)
+        )
+        if is_match:
+            seen_pids.add(pid)
+            matched.append(pid)
+    return matched
+
+
 def pt_to_hid(x: float, y: float, point_w: float, point_h: float) -> tuple[int, int]:
     """Convert logical point coordinates ``(x, y)`` to 0..65535 normalized HID coordinates."""
-    if point_w <= 0 or point_h <= 0:
+    fx = _require_finite(x, "x")
+    fy = _require_finite(y, "y")
+    fw = _require_finite(point_w, "point_w")
+    fh = _require_finite(point_h, "point_h")
+    if fw <= 0 or fh <= 0:
         raise ValueError(f"invalid point screen size: {point_w}x{point_h}")
-    cx = max(0.0, min(float(point_w), float(x)))
-    cy = max(0.0, min(float(point_h), float(y)))
-    nx = max(0, min(HID_MAX, round(cx / float(point_w) * HID_MAX)))
-    ny = max(0, min(HID_MAX, round(cy / float(point_h) * HID_MAX)))
+    cx = max(0.0, min(fw, fx))
+    cy = max(0.0, min(fh, fy))
+    nx = max(0, min(HID_MAX, round(cx / fw * HID_MAX)))
+    ny = max(0, min(HID_MAX, round(cy / fh * HID_MAX)))
     return nx, ny
 
 
@@ -137,7 +235,10 @@ def process_screenshot_png(
             }
             return buf.getvalue(), meta
 
-        rx, ry, rw, rh = (float(v) for v in region)
+        rx = _require_finite(region[0], "x")
+        ry = _require_finite(region[1], "y")
+        rw = _require_finite(region[2], "width")
+        rh = _require_finite(region[3], "height")
         if rw <= 0 or rh <= 0:
             raise ValueError("region width and height must be positive")
 
@@ -355,6 +456,7 @@ class NativeSession:
         with self._lock:
             if udid and self.udid and udid != self.udid:
                 self.close()
+                self.udid = udid
             if self._rsd is not None:
                 return {
                     "udid": self.udid,
@@ -461,6 +563,9 @@ class NativeSession:
             self._hid_cm = None
             self._hid = None
             self._kb_service_id = None
+            self.point_size = None
+            self.scale = 3.0
+            self._ddi_checked = False
 
     async def _async_close_all(self):
         await self._async_close_hid()
@@ -586,11 +691,12 @@ class NativeSession:
 
     def type_text(self, text: str) -> dict[str, Any]:
         """Type UTF-8 text (including Vietnamese) by pasting via PasteboardService + HID Cmd+V."""
+        normalized = str(text).replace("\r\n", "\n").replace("\r", "\n")
         with self._lock:
             self.connect()
-            self._runner.call(self._async_type_text(text), timeout=25.0)
+            self._runner.call(self._async_type_text(normalized), timeout=25.0)
             self._arm_hid_timer()
-            return {"ok": True, "length": len(text)}
+            return {"ok": True, "length": len(normalized)}
 
     async def _async_type_text(self, text: str):
         from pymobiledevice3.remote.core_device.hid_service import (
@@ -712,10 +818,13 @@ class NativeSession:
 
     def launch_app(self, bundle_id: str, kill_existing: bool = False) -> dict[str, Any]:
         """Launch an app by bundle identifier."""
+        bid = str(bundle_id).strip()
+        if not bid:
+            raise ValueError("bundle_id must not be empty")
         with self._lock:
             self.connect()
-            res = self._runner.call(self._async_launch_app(bundle_id, kill_existing), timeout=20.0)
-            return {"ok": True, "bundle_id": bundle_id, "result": str(res)}
+            res = self._runner.call(self._async_launch_app(bid, kill_existing), timeout=20.0)
+            return {"ok": True, "bundle_id": bid, "result": str(res)}
 
     async def _async_launch_app(self, bundle_id: str, kill_existing: bool):
         from pymobiledevice3.remote.core_device.app_service import AppServiceService
@@ -725,46 +834,41 @@ class NativeSession:
 
     def terminate_app(self, bundle_id: str) -> dict[str, Any]:
         """Terminate running processes matching ``bundle_id`` via AppServiceService."""
+        bid = str(bundle_id).strip()
+        if not bid:
+            raise ValueError("bundle_id must not be empty")
         with self._lock:
             self.connect()
-            killed = self._runner.call(self._async_terminate_app(bundle_id), timeout=20.0)
-            return {"ok": True, "bundle_id": bundle_id, "terminated_pids": killed}
+            killed = self._runner.call(self._async_terminate_app(bid), timeout=20.0)
+            return {"ok": True, "bundle_id": bid, "terminated_pids": killed}
 
     async def _async_terminate_app(self, bundle_id: str) -> list[int]:
         from pymobiledevice3.remote.core_device.app_service import AppServiceService
 
         async with AppServiceService(self._rsd) as svc:
             apps = await svc.list_apps(include_internal_apps=True, include_default_apps=True, include_hidden_apps=True)
-            exe_names = set()
-            for a in apps:
-                if (a.get("bundleIdentifier") or a.get("CFBundleIdentifier")) == bundle_id:
-                    for k in ("executableURL", "bundleURL", "path", "name"):
-                        v = a.get(k)
-                        if isinstance(v, str) and v:
-                            exe_names.add(v.rstrip("/").rsplit("/", 1)[-1].replace(".app", ""))
             procs = await svc.list_processes()
+            pids = _match_app_processes(apps, procs, bundle_id)
             killed: list[int] = []
-            for p in procs:
-                pid = p.get("processIdentifier")
-                if not isinstance(pid, int):
-                    continue
-                url = str((p.get("executableURL") or {}).get("relative") or p.get("executableURL") or "")
-                if bundle_id in url or any(name and name in url for name in exe_names):
-                    with contextlib.suppress(Exception):
-                        await svc.send_signal_to_process(pid, 9)
-                        killed.append(pid)
+            for pid in pids:
+                with contextlib.suppress(Exception):
+                    await svc.send_signal_to_process(pid, 9)
+                    killed.append(pid)
             return killed
 
     def open_url(self, url: str) -> dict[str, Any]:
         """Open a URL via Safari or deep-link (best-effort on native CoreDevice)."""
+        target_url = str(url).strip()
+        if not target_url:
+            raise ValueError("url must not be empty")
         with self._lock:
             self.connect()
             # Launch Safari with URL argument; deep-links fall back gracefully if needed
             res = self._runner.call(
-                self._async_launch_url(url),
+                self._async_launch_url(target_url),
                 timeout=20.0,
             )
-            return {"ok": True, "url": url, "result": str(res)}
+            return {"ok": True, "url": target_url, "result": str(res)}
 
     async def _async_launch_url(self, url: str):
         from pymobiledevice3.remote.core_device.app_service import AppServiceService
@@ -848,6 +952,11 @@ class NativeSession:
         max_scrolls: int = 8,
     ) -> dict[str, Any]:
         """Find a matching UI element (optionally scrolling) and tap it."""
+        direction: str | None = None
+        if scroll is not None:
+            direction = str(scroll).strip().lower()
+            if direction not in ("down", "up"):
+                raise ValueError(f"scroll must be 'down' or 'up', got {scroll!r}")
         with self._lock:
             self.connect()
             pw, ph = self._ensure_point_size()
@@ -864,20 +973,33 @@ class NativeSession:
                     # Fall back to AccessibilityAudit perform_press if no frame coordinate was returned
                     ident = hit.get("platform_identifier")
                     if ident:
-                        self._runner.call(self._async_press_ax(bytes.fromhex(ident)), timeout=10.0)
+                        if isinstance(ident, (bytes, bytearray)):
+                            ident_bytes = bytes(ident)
+                        elif isinstance(ident, str):
+                            try:
+                                ident_bytes = bytes.fromhex(ident)
+                            except ValueError:
+                                raise NativeError(
+                                    f"Element matched {hit.get('label')!r} but platform_identifier is not valid hex"
+                                ) from None
+                        else:
+                            raise NativeError(
+                                f"Element matched {hit.get('label')!r} but has unsupported platform_identifier"
+                            )
+                        self._runner.call(self._async_press_ax(ident_bytes), timeout=10.0)
                         return {"ok": True, "element": hit, "scrolls": scrolls_done, "method": "ax_press"}
-                    raise NativeError(f"Element matched {hit.get('label')!r} but has no coordinates or identifier")
+                    if not direction or scrolls_done >= max_scrolls:
+                        raise NativeError(
+                            f"Element matched {hit.get('label')!r} but has no coordinates or identifier"
+                        )
 
-                if not scroll or scrolls_done >= max_scrolls:
+                if not direction or scrolls_done >= max_scrolls:
                     raise NativeError(f"Element not found (text={text!r}, kind={kind!r}, id={element_id!r})")
 
-                direction = scroll.strip().lower()
                 if direction == "down":
                     self.swipe(pw * 0.5, ph * 0.72, pw * 0.5, ph * 0.35, duration=0.35)
-                elif direction == "up":
-                    self.swipe(pw * 0.5, ph * 0.35, pw * 0.5, ph * 0.72, duration=0.35)
                 else:
-                    raise ValueError(f"scroll must be 'down' or 'up', got {scroll!r}")
+                    self.swipe(pw * 0.5, ph * 0.35, pw * 0.5, ph * 0.72, duration=0.35)
                 scrolls_done += 1
                 time.sleep(0.35)
 
@@ -922,11 +1044,14 @@ class NativeSession:
         x: float | None = None,
     ) -> dict[str, Any]:
         """Scroll through a list and collect deduplicated elements until match, end, or limit."""
+        direction = (scroll or "down").strip().lower()
+        if direction not in ("down", "up"):
+            raise ValueError(f"scroll must be 'down' or 'up', got {scroll!r}")
+        fixed_x = _require_finite(x, "x") if x is not None else None
         with self._lock:
             self.connect()
             pw, ph = self._ensure_point_size()
-            sx = float(x) if x is not None else pw * 0.5
-            direction = (scroll or "down").strip().lower()
+            sx = fixed_x if fixed_x is not None else pw * 0.5
             max_scrolls = max(1, min(15, int(max_scrolls)))
             limit = max(1, min(150, int(limit)))
 
@@ -955,10 +1080,8 @@ class NativeSession:
 
                 if direction == "down":
                     self.swipe(sx, ph * 0.72, sx, ph * 0.35, duration=0.35)
-                elif direction == "up":
-                    self.swipe(sx, ph * 0.35, sx, ph * 0.72, duration=0.35)
                 else:
-                    raise ValueError(f"scroll must be 'down' or 'up', got {scroll!r}")
+                    self.swipe(sx, ph * 0.35, sx, ph * 0.72, duration=0.35)
                 time.sleep(0.35)
 
             return {
