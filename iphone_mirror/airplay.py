@@ -25,6 +25,11 @@ def _bplist(obj) -> bytes:
     return plistlib.dumps(obj, fmt=plistlib.FMT_BINARY, sort_keys=False)
 
 
+def clean_id(device_id) -> str:
+    """One spelling for a device ID, from the network or from a settings.json edited by hand."""
+    return str(device_id or "").strip().upper()[:64]
+
+
 class DeviceDenied(Exception):
     """The iPhone is not on the user's list of allowed devices."""
 
@@ -288,7 +293,7 @@ class Connection:
         if "ekey" in plist and "eiv" in plist:
             # both come from the network and end up in the UI and in settings.json
             self.client_name = " ".join(str(plist.get("name") or "").split())[:64] or "iPhone"
-            self.device_id = str(plist.get("deviceID") or "").strip().upper()[:64]
+            self.device_id = clean_id(plist.get("deviceID"))
             if not rx.is_allowed(self.device_id):
                 log.warning("refused %s (%s, %s): not an allowed device",
                             self.client_name, self.device_id or "no ID", self.remote_ip)
@@ -471,20 +476,21 @@ class Receiver:
     # ponytail: the device ID is what the iPhone says it is, so this stops strangers and mistakes,
     # not someone who copies an allowed ID; AirPlay PIN pairing (SRP) would be the real lock
     def is_allowed(self, device_id: str) -> bool:
-        return not self.settings.get("only_allowed") or device_id in self._allowed()
+        return not self.settings.get("only_allowed") or clean_id(device_id) in self._allowed()
 
     def _allowed(self) -> dict:
         d = self.settings.get("allowed_devices")
-        # upper case like the IDs from on_setup, also when settings.json was edited by hand
-        return {k.strip().upper(): v for k, v in d.items()} if isinstance(d, dict) else {}
+        # an empty ID never counts: that is what a device without one has
+        return {clean_id(k): str(v) for k, v in d.items() if clean_id(k)} if isinstance(d, dict) else {}
 
     def allow_device(self, device_id: str, name: str):
+        device_id = clean_id(device_id)
         if device_id:
             self.settings["allowed_devices"] = {**self._allowed(), device_id: name}
             self.settings.save()
 
     def forget_device(self, device_id: str):
-        self.settings["allowed_devices"] = {k: v for k, v in self._allowed().items() if k != device_id}
+        self.settings["allowed_devices"] = {k: v for k, v in self._allowed().items() if k != clean_id(device_id)}
         self.settings.save()
 
     def set_only_allowed(self, on: bool):

@@ -114,8 +114,10 @@ class Recorder:
                     continue
                 if kind == "a" and self._out is not None:
                     self._encode_audio(data, t)
+                # read _shown before looking at the queue: with an empty queue every older frame is
+                # already written, so a repeat cannot jump ahead of one with another size
                 shown = self._shown
-                if (self._out is not None and shown is not None
+                if (self._out is not None and shown is not None and self._q.empty()
                         and t - self._written >= (1 / MAX_FPS if kind == "end" else STILL_S)):
                     self._encode_video(shown, t)
                 if kind == "end":

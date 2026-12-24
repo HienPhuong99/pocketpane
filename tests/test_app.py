@@ -148,6 +148,19 @@ class RecorderTest(unittest.TestCase):
         self.assertLess(len(frames), 8)
         self.assertEqual(keys, 1)
 
+    def test_a_repeat_does_not_jump_ahead_of_queued_frames(self):
+        up, side = _frame(64, 128, 1), _frame(128, 64, 2)
+        pcm = np.zeros((1024, 2), dtype=np.int16)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(record.threading.Thread, "start"):
+            rec = record.Recorder(Path(d), audio=True, stamp="rot")  # no thread: the encoder is busy
+            t = rec.t0
+            for item in (("v", up, t), ("a", pcm, t + 0.6), ("v", up, t + 0.61), ("v", side, t + 0.62),
+                         ("end", None, t + 0.63)):
+                rec._q.put(item)
+            rec._shown = side  # the iPhone was turned meanwhile
+            rec._run()
+            self.assertEqual(len(rec.paths), 2)
+
     def test_nothing_is_repeated_after_mirroring_stopped(self):
         from iphone_mirror.airplay import Receiver
 
@@ -285,8 +298,16 @@ class AllowedDevicesTest(unittest.TestCase):
         self.assertFalse(self.rx.is_allowed(""))
         self.rx.allow_device("X", "iPhone")
         self.assertTrue(self.rx.is_allowed("X"))
-        self.settings["allowed_devices"] = {" aa:01": "edited by hand"}
+        self.settings["allowed_devices"] = {" aa:01": "edited by hand", "   ": "empty", 123: "number"}
         self.assertTrue(self.rx.is_allowed("AA:01"))
+        self.assertTrue(self.rx.is_allowed("aa:01"))
+        self.assertFalse(self.rx.is_allowed(""))
+        self.assertFalse(self.rx.is_allowed("   "))
+        self.rx.allow_device("bb:02", "lower case")
+        self.assertTrue(self.rx.is_allowed("bb:02"))
+        self.rx.forget_device("bb:02")
+        self.rx.forget_device("aa:01")
+        self.assertEqual(self.settings["allowed_devices"], {"123": "number"})
         self.settings["allowed_devices"] = {"X": "iPhone"}
         self.rx.forget_device("X")
         self.assertFalse(self.rx.is_allowed("X"))
