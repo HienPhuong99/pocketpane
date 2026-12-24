@@ -8,6 +8,7 @@ import datetime
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -70,6 +71,33 @@ class NativeHardeningTest(unittest.TestCase):
             {"processIdentifier": 203, "executableURL": "/var/containers/Bundle/Application/UUID-3/com.example.x.app/Runner"},
         ]
         self.assertEqual(native._match_app_processes(apps, procs, "com.example.x"), [201, 202, 203])
+
+    def test_match_app_processes_flutter_runner_and_private_prefix(self):
+        apps = [
+            {
+                "bundleIdentifier": "com.a.shop",
+                "name": "Shop",
+                "bundleURL": "file:///private/var/containers/Bundle/Application/UUID-A/Runner.app/",
+                "executableURL": "/private/var/containers/Bundle/Application/UUID-A/Runner.app/Runner",
+            },
+            {
+                "bundleIdentifier": "com.b.chat",
+                "name": "Chat",
+                "bundleURL": "file:///var/containers/Bundle/Application/UUID-B/Runner.app/",
+                "executableURL": "/var/containers/Bundle/Application/UUID-B/Runner.app/Runner",
+            },
+        ]
+        procs = [
+            {"processIdentifier": 11, "executableURL": "/var/containers/Bundle/Application/UUID-A/Runner.app/Runner"},
+            {"processIdentifier": 22, "executableURL": "/private/var/containers/Bundle/Application/UUID-B/Runner.app/Runner"},
+        ]
+        self.assertEqual(native._match_app_processes(apps, procs, "com.a.shop"), [11])
+        self.assertEqual(native._match_app_processes(apps, procs, "com.b.chat"), [22])
+
+        # Basename fallback still works when app metadata has no path/bundleURL
+        no_path_apps = [{"bundleIdentifier": "com.c.tool", "executableURL": "ToolBinary"}]
+        no_path_procs = [{"processIdentifier": 33, "executableURL": "/var/containers/Bundle/Application/UUID-C/Tool.app/ToolBinary"}]
+        self.assertEqual(native._match_app_processes(no_path_apps, no_path_procs, "com.c.tool"), [33])
 
     def test_pt_to_hid_and_process_screenshot_reject_non_finite_and_bool(self):
         for bad in (float("nan"), float("inf"), float("-inf"), True, False, "bad"):
@@ -318,9 +346,33 @@ class UsbAndWdaHardeningTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 fn()
 
+    def test_wda_tap_element_scrolls_past_zero_size_match(self):
+        sess = backend.WdaBackendSession()
+        sess._wda = mock.MagicMock()
+        sess._wda.window_size.return_value = (390.0, 844.0)
+        sess.connect = mock.MagicMock(return_value={"udid": "U1"})
+        sess.swipe = mock.MagicMock()
+        sess.tap = mock.MagicMock()
+        sess.list_elements = mock.MagicMock(side_effect=[
+            [{"label": "Target", "id": "Target"}],
+            [{"label": "Target", "id": "Target", "point": [195.0, 422.0]}],
+        ])
+        with mock.patch.object(backend.time, "sleep"):
+            res = sess.tap_element(text="Target", scroll="down", max_scrolls=3)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["scrolls"], 1)
+        sess.swipe.assert_called_once()
+        sess.tap.assert_called_once_with(195.0, 422.0)
+
+        # Exhausting scrolls still raises clear "no coordinates" error
+        sess.list_elements = mock.MagicMock(return_value=[{"label": "Target", "id": "Target"}])
+        with mock.patch.object(backend.time, "sleep"):
+            with self.assertRaisesRegex(backend.WDAError, "no coordinates"):
+                sess.tap_element(text="Target", scroll="down", max_scrolls=1)
+
 
 class DeviceManagerHardeningTest(unittest.TestCase):
-    def test_get_session_switches_when_unpinned_and_stays_pinned_when_selected(self):
+    def test_get_session_keeps_active_device_and_raises_once_on_unplug(self):
         dev_a = {"Identifier": "U-A", "DeviceName": "A", "ProductVersion": "27.3"}
         dev_b = {"Identifier": "U-B", "DeviceName": "B", "ProductVersion": "27.3"}
         mgr = backend.DeviceManager()
@@ -336,17 +388,30 @@ class DeviceManagerHardeningTest(unittest.TestCase):
             self.assertEqual(s1.udid, "U-A")
             self.assertIsNone(mgr.selected_udid)
 
+            # Plugging B at index 0 must NOT silently switch away from active device A
+            with mock.patch.object(usb, "list_devices", return_value=[dev_b, dev_a]):
+                s_same = mgr.get_session()
+            self.assertIs(s_same, s1)
+            self.assertEqual(n_cls.call_count, 1)
+
+            # Unplugging A closes session and raises once; next call switches to B
+            with mock.patch.object(usb, "list_devices", return_value=[dev_b]):
+                with self.assertRaisesRegex(usb.UsbError, "U-A"):
+                    mgr.get_session()
+            s1.close.assert_called_once()
+
             with mock.patch.object(usb, "list_devices", return_value=[dev_b]):
                 s2 = mgr.get_session()
             self.assertEqual(s2.udid, "U-B")
-            s1.close.assert_called_once()
             self.assertEqual(n_cls.call_count, 2)
 
-            # Explicit select_device pins target and raises if disconnected
+            # Explicit select_device pins target and keeps raising if disconnected
             with mock.patch.object(usb, "usbmuxd_reachable", return_value=True), \
                     mock.patch.object(usb, "list_devices", return_value=[dev_a, dev_b]):
                 mgr.select_device("U-B")
             with mock.patch.object(usb, "list_devices", return_value=[dev_a]):
+                with self.assertRaises(usb.UsbError):
+                    mgr.get_session()
                 with self.assertRaises(usb.UsbError):
                     mgr.get_session()
 
@@ -430,17 +495,55 @@ class McpHardeningTest(unittest.TestCase):
         })
         self.assertEqual(init_resp["error"]["code"], -32602)
 
-    def test_serve_handles_broken_pipe_cleanly(self):
+    def test_serve_rejects_nan_json_constant_without_crashing(self):
+        inp = io.StringIO(
+            '{"id": NaN, "method": "ping"}\n'
+            + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n"
+        )
+        out = io.StringIO()
+        self.server.serve(stdin=inp, stdout=out)
+        lines = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(lines[0]["error"]["code"], -32700)
+        self.assertEqual(lines[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
+
+    def test_serve_handles_broken_pipe_and_oserror_cleanly(self):
         inp = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n")
 
         class BrokenOut:
+            def __init__(self, exc):
+                self.exc = exc
+
             def write(self, _s):
-                raise BrokenPipeError()
+                raise self.exc
 
             def flush(self):
                 pass
 
-        self.server.serve(stdin=inp, stdout=BrokenOut())
+        self.server.serve(stdin=inp, stdout=BrokenOut(BrokenPipeError()))
+        inp2 = io.StringIO(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}) + "\n")
+        self.server.serve(stdin=inp2, stdout=BrokenOut(OSError(22, "Invalid argument")))
+
+    def test_mcp_subprocess_exits_zero_when_stdout_pipe_closed(self):
+        repo_root = str(Path(__file__).resolve().parent.parent)
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "iphone_mirror.mcp_server"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=repo_root,
+        )
+        proc.stdout.close()
+        req = (json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n") * 10
+        try:
+            proc.stdin.write(req.encode("utf-8"))
+            proc.stdin.flush()
+            proc.stdin.close()
+        except OSError:
+            pass
+        code = proc.wait(timeout=15)
+        proc.stderr.close()
+        self.assertEqual(code, 0)
 
     def test_toolkit_validates_partial_region_nan_bool_and_keeps_19_tools(self):
         self.assertEqual(len(TOOL_DEFINITIONS), 19)

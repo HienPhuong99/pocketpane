@@ -95,7 +95,10 @@ def _normalize_url_path(raw: str) -> str:
     s = raw.strip()
     if s.startswith("file://"):
         s = s[7:]
-    return urllib.parse.unquote(s).rstrip("/")
+    s = urllib.parse.unquote(s).rstrip("/")
+    if s.startswith("/private/"):
+        s = s[8:]
+    return s
 
 
 def _extract_exec_url(val: Any) -> str:
@@ -124,7 +127,8 @@ def _match_app_processes(
             continue
         exec_path = _extract_exec_url(app.get("executableURL"))
         if exec_path:
-            exec_paths.add(exec_path)
+            if "/" in exec_path:
+                exec_paths.add(exec_path)
             base = exec_path.rsplit("/", 1)[-1]
             if base and not base.endswith(".app"):
                 exec_basenames.add(base)
@@ -138,6 +142,7 @@ def _match_app_processes(
                     if stem:
                         exec_basenames.add(stem)
 
+    has_known_paths = bool(exec_paths or bundle_prefixes)
     matched: list[int] = []
     seen_pids: set[int] = set()
     bundle_marker = f"/{bundle_id}.app/"
@@ -158,7 +163,7 @@ def _match_app_processes(
             or any(proc_url == p or proc_url.startswith(p + "/") for p in bundle_prefixes)
             or bundle_marker in proc_url
             or proc_url.endswith(bundle_suffix)
-            or (proc_base in exec_basenames and (".app/" in proc_url or not bundle_prefixes))
+            or (not has_known_paths and proc_base in exec_basenames)
         )
         if is_match:
             seen_pids.add(pid)
@@ -983,7 +988,10 @@ class NativeSession:
                             )
                         self._runner.call(self._async_press_ax(ident_bytes), timeout=10.0)
                         return {"ok": True, "element": hit, "scrolls": scrolls_done, "method": "ax_press"}
-                    raise NativeError(f"Element matched {hit.get('label')!r} but has no coordinates or identifier")
+                    if not direction or scrolls_done >= max_scrolls:
+                        raise NativeError(
+                            f"Element matched {hit.get('label')!r} but has no coordinates or identifier"
+                        )
 
                 if not direction or scrolls_done >= max_scrolls:
                     raise NativeError(f"Element not found (text={text!r}, kind={kind!r}, id={element_id!r})")

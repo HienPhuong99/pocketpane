@@ -23,6 +23,10 @@ def _json_error(req_id: Any, code: int, message: str, data: Any = None) -> dict[
     return {"jsonrpc": "2.0", "id": req_id, "error": err}
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
 class McpStdioServer:
     """Dispatches MCP stdio JSON-RPC 2.0 requests to registered tool handlers."""
 
@@ -107,14 +111,23 @@ class McpStdioServer:
             if not raw:
                 continue
             try:
-                msg = json.loads(raw)
+                msg = json.loads(raw, parse_constant=_reject_json_constant)
             except ValueError as exc:
                 resp = _json_error(None, -32700, f"Parse error: {exc}")
             else:
                 resp = self.handle_message(msg)
             if resp is not None:
                 try:
-                    out_stream.write(json.dumps(resp, ensure_ascii=False, allow_nan=False) + "\n")
+                    payload = json.dumps(resp, ensure_ascii=False, allow_nan=False) + "\n"
+                except ValueError as exc:
+                    err_id = resp.get("id") if isinstance(resp, dict) else None
+                    payload = json.dumps(
+                        _json_error(err_id, -32603, f"Internal error: {exc}"),
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    ) + "\n"
+                try:
+                    out_stream.write(payload)
                     out_stream.flush()
-                except BrokenPipeError:
+                except OSError:
                     break

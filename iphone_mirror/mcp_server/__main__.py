@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import sys
 
@@ -46,6 +47,10 @@ def main() -> int:
         server.serve(sys.stdin, sys.stdout)
     finally:
         manager.close()
+        try:
+            sys.stdout.flush()
+        except OSError:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
     return 0
 
 

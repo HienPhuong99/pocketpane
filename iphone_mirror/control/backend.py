@@ -366,8 +366,9 @@ class WdaBackendSession:
                     if isinstance(pt, (list, tuple)) and len(pt) == 2:
                         self.tap(float(pt[0]), float(pt[1]))
                         return {"ok": True, "element": hit, "scrolls": scrolls_done}
-                    raise WDAError(f"Element matched {hit.get('label')!r} but has no coordinates")
                 if not direction or scrolls_done >= max_scrolls:
+                    if hit is not None:
+                        raise WDAError(f"Element matched {hit.get('label')!r} but has no coordinates")
                     raise WDAError(f"Element not found (text={text!r}, kind={kind!r}, id={element_id!r})")
                 if direction == "down":
                     self.swipe(pw * 0.5, ph * 0.72, pw * 0.5, ph * 0.35, duration=0.35)
@@ -568,6 +569,8 @@ class DeviceManager:
         with self._lock:
             devices = usb.list_devices()
             if not devices:
+                if self._session is not None:
+                    self.close()
                 raise usb.UsbError(usb.MSG_NO_DEVICE)
 
             target = None
@@ -579,6 +582,19 @@ class DeviceManager:
                 if target is None:
                     raise usb.UsbError(f"Selected iPhone {self.selected_udid} is not connected on USB.")
                 target_udid = self.selected_udid
+            elif self._session is not None:
+                active_udid = self._session.udid
+                target = next(
+                    (d for d in devices if (d.get("Identifier") or d.get("UniqueDeviceID")) == active_udid),
+                    None,
+                )
+                if target is None:
+                    self.close()
+                    raise usb.UsbError(
+                        f"Active iPhone {active_udid} was disconnected from USB. "
+                        "Retry to use another connected device."
+                    )
+                target_udid = active_udid
             else:
                 target = devices[0]
                 target_udid = target.get("Identifier") or target.get("UniqueDeviceID")
