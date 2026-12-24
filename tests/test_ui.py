@@ -12,9 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import av  # noqa: E402
 import numpy as np  # noqa: E402
-from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtCore import QEvent, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMenu  # noqa: E402
 
 from iphone_mirror import ui  # noqa: E402
 from iphone_mirror.config import Settings  # noqa: E402
@@ -29,6 +29,57 @@ class FakeReceiver:
         self.decoder = SimpleNamespace(last_frame=av.VideoFrame.from_ndarray(img, format="rgb24"), target=None)
         self.recorder = None
         self.muted = False
+
+
+class AskDeviceTest(unittest.TestCase):
+    def setUp(self):
+        self.win = make_window()
+        self.win.rx = mock.Mock()
+
+    def tearDown(self):
+        # the closed box deletes itself from the event loop; let it, before the window goes away
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+        app.processEvents()
+
+    def deny(self, device_id="AA:01", name="<b>Bad</b>"):
+        self.win.on_event("device_denied", {"id": device_id, "name": name})
+        return self.win._ask_box
+
+    def click(self, box, text):
+        next(b for b in box.buttons() if b.text() == text).click()
+
+    def test_allow(self):
+        state = self.win.state
+        box = self.deny()
+        self.assertEqual(box.textFormat(), Qt.PlainText)
+        self.assertIn("<b>Bad</b>", box.text())
+        self.assertIsNone(self.win.rx.allow_device.call_args)
+        self.click(box, "Allow")
+        self.win.rx.allow_device.assert_called_once_with("AA:01", "<b>Bad</b>")
+        self.assertIsNone(self.win._ask_box)
+        self.assertEqual(self.win.state, state)
+
+    def test_refuse_once_is_enough(self):
+        box = self.deny()
+        self.assertIs(self.deny("AA:02"), box)  # one question at a time
+        self.click(box, "Don't Allow")
+        self.assertIsNone(self.deny())
+        self.win.rx.allow_device.assert_not_called()
+        box = self.deny("AA:02")
+        box.close()  # closing the box is a no
+        self.assertIsNone(self.deny("AA:02"))
+        self.win.rx.allow_device.assert_not_called()
+        self.assertIsNone(self.deny(""))  # without an ID there is nothing to allow
+
+    def test_menu(self):
+        self.win.settings["allowed_devices"] = {"AA:BB:CC:00:00:01": "Me & You"}
+        menu = QMenu()
+        actions = self.win._allowed_menu(menu).actions()
+        self.assertEqual(actions[-1].text(), "Remove Me && You (00:01)")
+        actions[-1].trigger()
+        self.win.rx.forget_device.assert_called_once_with("AA:BB:CC:00:00:01")
+        actions[0].trigger()
+        self.win.rx.set_only_allowed.assert_called_once_with(True)
 
 
 def make_window():

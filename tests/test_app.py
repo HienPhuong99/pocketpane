@@ -168,6 +168,88 @@ class ShutdownTest(unittest.TestCase):
         self.assertEqual(errors, [])
 
 
+class AllowedDevicesTest(unittest.TestCase):
+    """The simulated iPhone (tools/fake_iphone.py) against a real receiver on this PC."""
+
+    def setUp(self):
+        from iphone_mirror import net
+        from iphone_mirror.airplay import Receiver
+
+        for k, v in (("PORT", 0), ("BIND_HOST", "127.0.0.1"), ("ADVERTISE", False)):
+            p = mock.patch.object(net, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        self.settings = config.Settings(Path(tempfile.mkdtemp()) / "s.json", "Test PC")
+        self.settings["audio"] = False
+        self.events, self.shapes = [], []
+        self.rx = Receiver(self.settings, on_frame=lambda a, w, h: self.shapes.append((w, h)),
+                           on_event=lambda e, i: self.events.append((e, i)))
+        self.rx.start()
+        self.addCleanup(self.rx.stop)
+        self.wait(lambda: self.rx.port)
+
+    def wait(self, cond, seconds=15):
+        end = time.monotonic() + seconds
+        while not cond() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertTrue(cond())
+
+    def names(self):
+        return [e for e, _ in self.events]
+
+    def iphone(self, device_id, seconds="0.5"):
+        root = Path(__file__).resolve().parent.parent
+        return subprocess.Popen([sys.executable, str(root / "tools" / "fake_iphone.py"), "127.0.0.1",
+                                 str(self.rx.port), seconds, device_id],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def test_only_allowed_devices_can_mirror(self):
+        self.rx.set_only_allowed(True)
+        out = self.iphone("aa:bb:cc:00:00:01").communicate(timeout=60)[0]
+        self.assertIn("-> 403", out)
+        self.assertIn(("device_denied", {"name": "Test iPhone", "id": "AA:BB:CC:00:00:01"}), self.events)
+        self.assertNotIn("connecting", self.names())  # the window must not come up for a stranger
+        self.assertEqual(self.shapes, [])
+
+        self.rx.allow_device("AA:BB:CC:00:00:01", "Test iPhone")
+        p = self.iphone("aa:bb:cc:00:00:01")
+        self.assertIn("session finished", p.communicate(timeout=60)[0])
+        self.wait(lambda: self.shapes)
+        self.assertIn("connecting", self.names())
+
+        saved = config.Settings(self.settings.path)  # survives a restart
+        self.assertEqual(saved["allowed_devices"], {"AA:BB:CC:00:00:01": "Test iPhone"})
+        self.assertTrue(saved["only_allowed"])
+        self.assertEqual(config.DEFAULTS["allowed_devices"], {})
+
+    def test_a_stranger_cannot_take_over_a_running_session(self):
+        mine = self.iphone("AA:BB:CC:00:00:01", "8")
+        try:
+            self.wait(lambda: self.shapes, 30)
+            self.rx.set_only_allowed(True)  # the iPhone mirroring now stays allowed
+            owner = self.rx._mirror_owner
+            self.assertIn("-> 403", self.iphone("AA:BB:CC:00:00:02").communicate(timeout=60)[0])
+            self.assertIs(self.rx._mirror_owner, owner)
+            self.assertNotIn("mirror_stopped", self.names())
+            n = len(self.shapes)
+            self.wait(lambda: len(self.shapes) > n)  # frames keep coming
+        finally:
+            mine.kill()
+            mine.communicate()
+
+    def test_off_by_default_and_damaged_list(self):
+        self.assertTrue(self.rx.is_allowed("ANY"))
+        self.settings["only_allowed"] = True
+        self.settings["allowed_devices"] = ["damaged"]
+        self.assertFalse(self.rx.is_allowed("damaged"))
+        self.rx.allow_device("", "no ID")  # a device without an ID can never be allowed
+        self.assertFalse(self.rx.is_allowed(""))
+        self.rx.allow_device("X", "iPhone")
+        self.assertTrue(self.rx.is_allowed("X"))
+        self.rx.forget_device("X")
+        self.assertFalse(self.rx.is_allowed("X"))
+
+
 class AdvertiseTest(unittest.TestCase):
     """Real mDNS on this machine: skipped where multicast does not work."""
 

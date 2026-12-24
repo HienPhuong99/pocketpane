@@ -27,5 +27,9 @@ def main():
     return 0 if ok == len(VECTORS) else 1
 
 
+def test_known_answers():
+    assert main() == 0
+
+
 if __name__ == "__main__":
     sys.exit(main())
