@@ -3,6 +3,7 @@ import asyncio
 import concurrent.futures
 import hashlib
 import logging
+import math
 import plistlib
 import struct
 import threading
@@ -19,6 +20,7 @@ log = logging.getLogger(__name__)
 
 SERVER = f"AirTunes/{discovery.SRCVERS}"
 NTP_EPOCH = 2208988800
+MAX_RTSP_BODY = 1 << 20  # 1 MiB cap for RTSP request bodies
 
 
 def _bplist(obj) -> bytes:
@@ -136,7 +138,7 @@ class Connection:
     async def _read_request(self):
         try:
             head = await self.reader.readuntil(b"\r\n\r\n")
-        except asyncio.IncompleteReadError:
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             return None
         lines = head.decode("utf-8", "replace").split("\r\n")
         parts = lines[0].split(" ")
@@ -148,7 +150,15 @@ class Connection:
             if ":" in line:
                 k, v = line.split(":", 1)
                 headers[k.strip().lower()] = v.strip()
-        n = int(headers.get("content-length", "0") or 0)
+        raw_len = headers.get("content-length", "0") or "0"
+        try:
+            n = int(raw_len)
+        except ValueError:
+            log.warning("invalid Content-Length %r from %s", raw_len, self.remote_ip)
+            return None
+        if n < 0 or n > MAX_RTSP_BODY:
+            log.warning("rejected Content-Length %d from %s", n, self.remote_ip)
+            return None
         body = await self.reader.readexactly(n) if n else b""
         return Request(method, url, protocol, headers, body)
 
@@ -286,6 +296,11 @@ class Connection:
         else:
             raise ValueError("invalid fp-setup length")
 
+    def _mirror_event(self, event, **info):
+        if event == "mirror_stopped" and self.rx._mirror_owner is not self:
+            return
+        self.rx.emit(event, **info)
+
     async def on_setup(self, req, resp):
         rx = self.rx
         plist = plistlib.loads(req.body) if req.body else {}
@@ -325,7 +340,7 @@ class Connection:
                     await rx.claim_mirror(self)
                     if self.mirror:
                         await self.mirror.stop()
-                    self.mirror = MirrorStream(self.aeskey, sid, rx.decoder, rx.emit)
+                    self.mirror = MirrorStream(self.aeskey, sid, rx.decoder, self._mirror_event)
                     port = await self.mirror.start()
                     res_streams.append({"dataPort": port, "type": 110})
                 elif stype == 96:
@@ -352,7 +367,9 @@ class Connection:
         ct = req.header("Content-Type") or ""
         if ct == "text/parameters" and req.body.startswith(b"volume:"):
             try:
-                self.rx.set_volume(float(req.body.split(b":", 1)[1].strip()))
+                vol = float(req.body.split(b":", 1)[1].strip())
+                if math.isfinite(vol):
+                    self.rx.set_volume(vol)
             except ValueError:
                 pass
 
@@ -370,7 +387,8 @@ class Connection:
         if 110 in types and self.mirror:
             await self.mirror.stop()
             self.mirror = None
-            self.rx.emit("mirror_stopped")
+            if self.rx.release_mirror(self):
+                self.rx.emit("mirror_stopped")
         if not types:
             await self.cleanup()
             resp.close = True
@@ -386,8 +404,8 @@ class Connection:
         if self.timing:
             self.timing.stop()
             self.timing = None
-        self.rx.release_mirror(self)
-        if had_mirror:
+        was_owner = self.rx.release_mirror(self)
+        if had_mirror and was_owner:
             self.rx.emit("mirror_stopped")
 
 
@@ -509,9 +527,11 @@ class Receiver:
             await old.mirror.stop()
             old.mirror = None
 
-    def release_mirror(self, conn):
+    def release_mirror(self, conn) -> bool:
         if self._mirror_owner is conn:
             self._mirror_owner = None
+            return True
+        return False
 
     # ---------------------------------------------------------------- lifecycle
     def start(self):
