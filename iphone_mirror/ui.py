@@ -1560,7 +1560,9 @@ class PhoneWindow(QWidget):
             self._hint("Nothing to capture yet")
             return None
         arr = frame.to_ndarray(format="bgra")
-        return QImage(arr.data, arr.shape[1], arr.shape[0], arr.strides[0], QImage.Format_RGB32).copy()
+        h, w = arr.shape[:2]
+        # tobytes: newer PyAV returns a view with padded rows for most widths, QImage cannot take that
+        return QImage(arr.tobytes(), w, h, w * 4, QImage.Format_RGB32).copy()
 
     def screenshot(self):
         try:
@@ -1570,10 +1572,12 @@ class PhoneWindow(QWidget):
             folder = Path.home() / "Pictures" / APP_NAME
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / time.strftime("iPhone %Y-%m-%d %H-%M-%S.png")
-            img.save(str(path))
+            if not img.save(str(path)):  # Qt reports a full disk or a denied folder only this way
+                raise OSError(f"could not write {path}")
             self._notify_saved("Screenshot saved", path)
         except Exception:
             log.exception("screenshot failed")
+            self._hint("Could not save the screenshot")
 
     def copy_screenshot(self):
         img = self._frame_image()

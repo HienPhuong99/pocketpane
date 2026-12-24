@@ -54,6 +54,30 @@ class ScreenshotTest(unittest.TestCase):
             files = list((Path(d) / "Pictures" / ui.APP_NAME).glob("*.png"))
         self.assertEqual(len(files), 1)
 
+    def test_pixels_survive_padded_rows(self):
+        """Widths whose rows ffmpeg pads (60, and iPhone sizes such as 886 and 1179) and one it does not (64)."""
+        for w in (60, 64, 886, 1179):
+            img = np.zeros((40, w, 3), dtype=np.uint8)
+            img[:, -1] = (10, 200, 30)  # the last column shifts first when the row length is wrong
+            img[-1, 0] = (250, 20, 40)
+            win = make_window()
+            win.rx.decoder.last_frame = av.VideoFrame.from_ndarray(img, format="rgb24")
+            shot = win._frame_image()
+            self.assertEqual((shot.width(), shot.height()), (w, 40))
+            for x, y in ((w - 1, 0), (w - 1, 38), (0, 39), (0, 0)):
+                got = shot.pixelColor(x, y)
+                self.assertEqual((got.red(), got.green(), got.blue()), tuple(img[y, x]), (w, x, y))
+
+    def test_failed_save_is_not_reported_as_saved(self):
+        win = make_window()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ui.Path, "home", return_value=Path(d)), \
+                mock.patch.object(ui.QImage, "save", return_value=False), \
+                mock.patch.object(win, "_notify_saved") as saved, mock.patch.object(win, "_hint") as hint, \
+                self.assertLogs("iphone_mirror.ui", "ERROR"):
+            win.screenshot()
+        saved.assert_not_called()
+        hint.assert_called_once_with("Could not save the screenshot")
+
     def test_nothing_to_capture_without_a_frame(self):
         win = make_window()
         win.on_event("mirror_stopped", {})
