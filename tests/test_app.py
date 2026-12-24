@@ -130,6 +130,58 @@ class RecorderTest(unittest.TestCase):
             with av.open(str(paths[0])) as f:
                 self.assertEqual(sum(1 for _ in f.decode(video=0)), 1)
 
+    def test_still_screen_keeps_the_real_length(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec = record.Recorder(Path(d), audio=False, stamp="still")
+            for i in (0, 255):  # the cap skips the second one, but it is what the iPhone still shows
+                img = np.full((128, 64, 3), i, np.uint8)
+                rec.video(av.VideoFrame.from_ndarray(img, format="rgb24").reformat(format="yuv420p"))
+            time.sleep(1.3)
+            length = rec.seconds
+            path = rec.stop()[0]
+            with av.open(str(path)) as f:
+                frames = [(fr.time, fr.to_ndarray(format="gray").mean()) for fr in f.decode(video=0)]
+            with av.open(str(path)) as f:
+                keys = sum(p.is_keyframe for p in f.demux(video=0) if p.size)
+        self.assertAlmostEqual(frames[-1][0], length, delta=0.2)
+        self.assertGreater(frames[-1][1], 200)
+        self.assertLess(len(frames), 8)
+        self.assertEqual(keys, 1)
+
+    def test_a_repeat_does_not_jump_ahead_of_queued_frames(self):
+        up, side = _frame(64, 128, 1), _frame(128, 64, 2)
+        pcm = np.zeros((1024, 2), dtype=np.int16)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(record.threading.Thread, "start"):
+            rec = record.Recorder(Path(d), audio=True, stamp="rot")  # no thread: the encoder is busy
+            t = rec.t0
+            for item in (("v", up, t), ("a", pcm, t + 0.6), ("v", up, t + 0.61), ("v", side, t + 0.62),
+                         ("end", None, t + 0.63)):
+                rec._q.put(item)
+            rec._shown = side  # the iPhone was turned meanwhile
+            rec._run()
+            self.assertEqual(len(rec.paths), 2)
+
+    def test_nothing_is_repeated_after_mirroring_stopped(self):
+        from iphone_mirror.airplay import Receiver
+
+        rx = Receiver(config.Settings(Path(tempfile.mkdtemp()) / "s.json"), lambda *a: None, lambda *a: None)
+        with tempfile.TemporaryDirectory() as d:
+            rec = rx.start_recording(Path(d))
+            rec.video(_frame(64, 64, 0))
+            rx.emit("mirror_stopped")
+            time.sleep(0.7)
+            rx.stop_recording()
+        self.assertEqual(rec.frames, 1)
+
+    def test_two_recordings_in_the_same_second(self):
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for i in range(2):
+                rec = record.Recorder(Path(d), audio=False, stamp="same")
+                rec.video(_frame(64, 64, i))
+                paths += rec.stop()
+        self.assertEqual([p.name for p in paths], ["iPhone same.mp4", "iPhone same (2).mp4"])
+
     def test_frame_rate_cap(self):
         with tempfile.TemporaryDirectory() as d:
             rec = record.Recorder(Path(d), audio=False, stamp="cap")
@@ -246,6 +298,17 @@ class AllowedDevicesTest(unittest.TestCase):
         self.assertFalse(self.rx.is_allowed(""))
         self.rx.allow_device("X", "iPhone")
         self.assertTrue(self.rx.is_allowed("X"))
+        self.settings["allowed_devices"] = {" aa:01": "edited by hand", "   ": "empty", 123: "number"}
+        self.assertTrue(self.rx.is_allowed("AA:01"))
+        self.assertTrue(self.rx.is_allowed("aa:01"))
+        self.assertFalse(self.rx.is_allowed(""))
+        self.assertFalse(self.rx.is_allowed("   "))
+        self.rx.allow_device("bb:02", "lower case")
+        self.assertTrue(self.rx.is_allowed("bb:02"))
+        self.rx.forget_device("bb:02")
+        self.rx.forget_device("aa:01")
+        self.assertEqual(self.settings["allowed_devices"], {"123": "number"})
+        self.settings["allowed_devices"] = {"X": "iPhone"}
         self.rx.forget_device("X")
         self.assertFalse(self.rx.is_allowed("X"))
 
