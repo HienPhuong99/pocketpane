@@ -25,6 +25,10 @@ def _bplist(obj) -> bytes:
     return plistlib.dumps(obj, fmt=plistlib.FMT_BINARY, sort_keys=False)
 
 
+class DeviceDenied(Exception):
+    """The iPhone is not on the user's list of allowed devices."""
+
+
 class Request:
     def __init__(self, method, url, protocol, headers, body):
         self.method, self.url, self.protocol = method, url, protocol
@@ -101,6 +105,7 @@ class Connection:
         self.mirror = None
         self.audio = None
         self.client_name = None
+        self.device_id = ""
 
     # ---------------------------------------------------------------- I/O
     async def serve(self):
@@ -190,6 +195,9 @@ class Connection:
                 pass
             else:
                 log.warning("unhandled request %s %s", req.method, req.url)
+        except DeviceDenied:
+            resp = Response(403, "Forbidden")
+            resp.close = True
         except Exception as e:
             log.exception("error handling %s %s", req.method, req.url)
             resp = Response(500, "Internal Server Error")
@@ -278,7 +286,14 @@ class Connection:
         plist = plistlib.loads(req.body) if req.body else {}
         out = {}
         if "ekey" in plist and "eiv" in plist:
-            self.client_name = plist.get("name") or "iPhone"
+            # both come from the network and end up in the UI and in settings.json
+            self.client_name = " ".join(str(plist.get("name") or "iPhone").split())[:64]
+            self.device_id = str(plist.get("deviceID") or "").strip().upper()[:64]
+            if not rx.is_allowed(self.device_id):
+                log.warning("refused %s (%s, %s): not an allowed device",
+                            self.client_name, self.device_id or "no ID", self.remote_ip)
+                rx.emit("device_denied", name=self.client_name, id=self.device_id)
+                raise DeviceDenied
             log.info("SETUP from %s (%s, %s)", self.client_name, plist.get("model"), plist.get("osVersion"))
             rx.emit("connecting", name=self.client_name, ip=self.remote_ip, model=plist.get("model") or "",
                     os=plist.get("osVersion") or "")
@@ -448,6 +463,33 @@ class Receiver:
         if self.player is not None:
             self.player.recorder = None
         return rec.stop()
+
+    # ---------------------------------------------------------------- allowed devices
+    # ponytail: the device ID is what the iPhone says it is, so this stops strangers and mistakes,
+    # not someone who copies an allowed ID; AirPlay PIN pairing (SRP) would be the real lock
+    def is_allowed(self, device_id: str) -> bool:
+        return not self.settings.get("only_allowed") or device_id in self._allowed()
+
+    def _allowed(self) -> dict:
+        d = self.settings.get("allowed_devices")
+        return d if isinstance(d, dict) else {}
+
+    def allow_device(self, device_id: str, name: str):
+        if device_id:
+            self.settings["allowed_devices"] = {**self._allowed(), device_id: name}
+            self.settings.save()
+
+    def forget_device(self, device_id: str):
+        self.settings["allowed_devices"] = {k: v for k, v in self._allowed().items() if k != device_id}
+        self.settings.save()
+
+    def set_only_allowed(self, on: bool):
+        """Switching it on keeps the iPhone that is mirroring right now."""
+        conn = self._mirror_owner
+        if on and conn is not None:
+            self.allow_device(conn.device_id, conn.client_name)
+        self.settings["only_allowed"] = on
+        self.settings.save()
 
     # ---------------------------------------------------------------- mirror ownership
     async def claim_mirror(self, conn):

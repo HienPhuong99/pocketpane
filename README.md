@@ -142,6 +142,7 @@ Tổ hợp `Ctrl` + con lăn chuột phóng to/thu nhỏ theo tỷ lệ quãng l
 | `Record Screen` | Quay video kèm âm thanh vào `Videos\PocketPane` (định dạng MP4) |
 | `Rename PC...` | Đổi tên máy tính hiển thị trong mục Screen Mirroring trên iPhone |
 | `Visible in Screen Mirroring` | Bỏ chọn để ẩn PC khỏi các thiết bị iPhone (phiên đang kết nối vẫn tiếp tục chạy) |
+| `Allowed iPhones` | Bật `Only Allowed iPhones Can Connect` để chỉ iPhone bạn đã duyệt mới chiếu được (mặc định tắt). iPhone lạ bị từ chối, PC hỏi bạn có cho phép không; cho phép xong thì chọn lại PC trên iPhone. Đây là lớp chặn người lạ và bấm nhầm trong cùng mạng, không thay được mật khẩu |
 | `Open Media Folder` | Mở thư mục chứa ảnh chụp hoặc video vừa quay |
 | `Open Log` | Mở file nhật ký `%LOCALAPPDATA%\PocketPane\pocketpane.log` |
 | `Quit` | Thoát ứng dụng |

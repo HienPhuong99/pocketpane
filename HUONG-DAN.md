@@ -69,6 +69,7 @@ Các phím Ctrl + H, J, B, K, N, L, V, Ctrl + ↑/↓ (Home, đa nhiệm, quay l
 | Start with Windows | Tự chạy khi đăng nhập Windows, nằm ẩn ở khay hệ thống và hiện ra khi iPhone kết nối |
 | Rename PC... | Đổi tên PC hiện trên iPhone |
 | Visible in Screen Mirroring | Bỏ tick để ẩn PC khỏi danh sách trên iPhone |
+| Allowed iPhones | Chỉ cho iPhone đã duyệt chiếu lên PC (mặc định tắt). Duyệt xong thì chọn lại PC trên iPhone |
 | Open Media Folder | Mở thư mục ảnh chụp và video |
 | Open Log | Mở file log (dùng khi gặp lỗi) |
 | Quit | Thoát app |

@@ -5,7 +5,7 @@ fp-setup with a recorded FairPlay exchange (tests/fairplay_vectors.json), SETUP 
 mirror + audio streams - then streams an encrypted H.264 test pattern and an
 encrypted AAC tone, and tears the session down.
 
-Usage:  python tools/fake_iphone.py [host] [port] [seconds]
+Usage:  python tools/fake_iphone.py [host] [port] [seconds] [device ID]
 """
 import hashlib
 import json
@@ -118,6 +118,7 @@ def main():
     host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 7000
     seconds = float(sys.argv[3]) if len(sys.argv) > 3 else 8
+    device_id = sys.argv[4] if len(sys.argv) > 4 else "AA:BB:CC:DD:EE:FF"
     m3, ekey, fp_key = (bytes.fromhex(x) for x in json.loads((ROOT / "tests" / "fairplay_vectors.json").read_text())[3])
 
     c = Rtsp(host, port)
@@ -155,7 +156,7 @@ def main():
     eiv = bytes(range(16))
     setup1 = {
         "ekey": ekey, "eiv": eiv, "timingPort": 50999, "timingProtocol": "NTP",
-        "name": "Test iPhone", "model": "iPhone16,1", "osVersion": "26.1", "deviceID": "AA:BB:CC:DD:EE:FF",
+        "name": "Test iPhone", "model": "iPhone16,1", "osVersion": "26.1", "deviceID": device_id,
         "isScreenMirroringSession": True,
     }
     url = f"rtsp://{host}/1234567890"

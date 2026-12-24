@@ -27,6 +27,8 @@ DEFAULTS = {
     "always_on_top": False,
     "opacity": 1.0,  # window opacity, 0.3 .. 1
     "keep_awake": True,  # keep the PC (and its display) from sleeping while mirroring
+    "only_allowed": False,  # refuse iPhones that are not in allowed_devices
+    "allowed_devices": {},  # device ID -> name; replace the dict, never change it in place
     # window geometry (logical pixels); 0 = automatic
     "x": None,
     "y": None,

@@ -233,6 +233,8 @@ class PhoneWindow(QWidget):
         self._control_serial = 0  # Controller.snapshot() serial of the shown state
         self._error_serial = None  # serial of the last error shown in a message box
         self._error_box = None
+        self._ask_box = None  # "Allow this iPhone?"
+        self._refused = set()  # device IDs the user said no to, until the app is restarted
         self._g = None  # gesture in progress: dict(pos0, pos, t0, moved, done, double)
         self._long_timer = QTimer(self, singleShot=True, interval=int(LONG_PRESS_S * 1000), timeout=self._on_long_press)
         self._pending_tap = None  # (x, y) fractions of a click that may still become a double tap
@@ -495,6 +497,9 @@ class PhoneWindow(QWidget):
             if abs(self.aspect - DEFAULT_ASPECT) > 0.01:
                 self.aspect = DEFAULT_ASPECT
                 self._relayout()
+        elif event == "device_denied":
+            self._ask_device(info.get("id") or "", info.get("name") or "iPhone")
+            return  # nothing about a running session changes
         elif event == "decrypt_error":
             self.state = "decrypt_error"
         elif event == "error":
@@ -557,6 +562,60 @@ class PhoneWindow(QWidget):
         self.settings["keep_awake"] = not self.settings.get("keep_awake", True)
         self.settings.save()
         self._update_awake()
+
+    def _ask_device(self, device_id, name):
+        """An iPhone that is not allowed tried to connect. It was refused already: waiting for an
+        answer could run into a timeout on the iPhone, so the user allows it and connects again."""
+        if not device_id or device_id in self._refused or self._ask_box is not None:
+            return
+        box = QMessageBox(QMessageBox.Question, "New iPhone", "", QMessageBox.NoButton, self)
+        box.setTextFormat(Qt.PlainText)  # the name comes from the network
+        box.setText(f'"{name}" wants to show its screen on this PC.')
+        box.setInformativeText(f"Device ID: {device_id}\n\nIf you allow it, choose this PC again in "
+                               "Screen Mirroring on the iPhone.")
+        box.addButton("Allow", QMessageBox.AcceptRole)
+        no = box.addButton("Don't Allow", QMessageBox.RejectRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.setWindowModality(Qt.NonModal)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.finished.connect(lambda _: self._device_answer(device_id, name))
+        self._ask_box = box
+        box.show()
+
+    def _device_answer(self, device_id, name):
+        box, self._ask_box = self._ask_box, None
+        if box.buttonRole(box.clickedButton()) == QMessageBox.AcceptRole and self.rx:
+            self.rx.allow_device(device_id, name)
+            self._hint(f"{name} is allowed - connect it again")
+        else:
+            self._refused.add(device_id)
+
+    def _toggle_only_allowed(self):
+        on = not self.settings.get("only_allowed")
+        self.rx.set_only_allowed(on)
+        self._refused.clear()
+        self._hint("Only allowed iPhones can connect" if on else "Any iPhone on this network can connect")
+
+    def _forget_device(self, device_id):
+        self.rx.forget_device(device_id)
+        self._refused.discard(device_id)
+        self._hint("Removed - it has to be allowed again")
+
+    def _allowed_menu(self, parent):
+        menu = parent.addMenu("Allowed iPhones")
+        menu.setEnabled(self.rx is not None)
+        only = QAction("Only Allowed iPhones Can Connect", menu, checkable=True,
+                       checked=bool(self.settings.get("only_allowed")))
+        only.triggered.connect(self._toggle_only_allowed)
+        menu.addAction(only)
+        devices = self.settings.get("allowed_devices")
+        if isinstance(devices, dict) and devices:
+            menu.addSeparator()
+            for device_id, name in devices.items():
+                label = f"Remove {name} ({device_id[-5:]})".replace("&", "&&")
+                menu.addAction(label, lambda d=device_id: self._forget_device(d))
+        return menu
 
     def _show_control_error(self, message):
         if self._error_box is not None:
@@ -1497,6 +1556,7 @@ class PhoneWindow(QWidget):
         vis.setEnabled(self.rx is not None)
         vis.triggered.connect(self._toggle_advertised)
         m.addAction(vis)
+        self._allowed_menu(m)
         m.addAction("Open Media Folder", self._open_media_folder)
         m.addAction("Open Log", self._open_log)
         m.addSeparator()
