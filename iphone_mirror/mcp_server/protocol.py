@@ -53,7 +53,9 @@ class McpStdioServer:
             return None
 
         if method == "initialize":
-            client_proto = params.get("protocolVersion") if isinstance(params, dict) else None
+            if not isinstance(params, dict):
+                return _json_error(req_id, -32602, "Invalid params: params must be an object")
+            client_proto = params.get("protocolVersion")
             proto = str(client_proto or DEFAULT_PROTOCOL_VERSION)
             return _json_response(
                 req_id,
@@ -74,7 +76,8 @@ class McpStdioServer:
             if not isinstance(params, dict) or not isinstance(params.get("name"), str):
                 return _json_error(req_id, -32602, "Invalid params: missing tool name")
             name = params["name"]
-            args = params.get("arguments") or {}
+            raw_args = params.get("arguments")
+            args = {} if raw_args is None else raw_args
             if not isinstance(args, dict):
                 return _json_error(req_id, -32602, "Invalid params: arguments must be an object")
             try:
@@ -110,5 +113,8 @@ class McpStdioServer:
             else:
                 resp = self.handle_message(msg)
             if resp is not None:
-                out_stream.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                out_stream.flush()
+                try:
+                    out_stream.write(json.dumps(resp, ensure_ascii=False, allow_nan=False) + "\n")
+                    out_stream.flush()
+                except BrokenPipeError:
+                    break

@@ -20,6 +20,11 @@ def _configure_stderr_logging() -> None:
 
 
 def main() -> int:
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     _configure_stderr_logging()
     manager = DeviceManager()
     toolkit = IphoneMcpToolkit(manager)

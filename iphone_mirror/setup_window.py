@@ -6,9 +6,11 @@ download WebDriverAgent, open Sideloadly, turn on control). The checks run on a 
 thread and repeat every few seconds while the window is open, so a step turns green by
 itself once the user has done it on the iPhone.
 """
+import contextlib
 import logging
 import os
 import subprocess
+import sys
 import threading
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
@@ -62,6 +64,7 @@ class StepRow(QFrame):
         self.title = QLabel(setup.TITLES[step_key])
         self.title.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
         self.detail = QLabel()
+        self.detail.setTextFormat(Qt.PlainText)
         self.detail.setWordWrap(True)
         self.detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.how = QLabel()
@@ -142,10 +145,12 @@ class SetupWindow(QDialog):
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(box)
         self.status = QLabel("Checking...")
+        self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         # result of the last button action: stays until the next action (checks do not touch it)
         self.note = QLabel()
+        self.note.setTextFormat(Qt.PlainText)
         self.note.setWordWrap(True)
         self.note.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.note.setStyleSheet("padding: 6px; background: rgba(127, 127, 127, 40); border-radius: 6px;")
@@ -183,7 +188,7 @@ class SetupWindow(QDialog):
         super().hideEvent(e)
 
     def recheck(self):
-        if self._checking or self._busy:
+        if self._checking or self._busy or self._stop.is_set() or not self.isVisible():
             return
         self._checking = True
         self.status.setText("Checking...")
@@ -249,14 +254,21 @@ class SetupWindow(QDialog):
         try:
             if action == setup.A_REVEAL_DEV_MODE:
                 udid = self.report.udid if self.report else None
-                code, out, err = usb.pmd3("amfi", "reveal-developer-mode", "--udid", udid, timeout=60)
-                msg = ("The Developer Mode switch is now visible. On the iPhone: Settings > Privacy & Security > "
-                       "Developer Mode > On, then Restart. After the restart unlock it and tap Turn On."
-                       if code == 0 else usb.failure_text(err or out, "Could not show the Developer Mode switch"))
+                if not udid:
+                    msg = usb.MSG_NO_DEVICE
+                else:
+                    code, out, err = usb.pmd3(
+                        "amfi", "reveal-developer-mode", "--udid", udid, timeout=60, cancel=self._stop
+                    )
+                    msg = ("The Developer Mode switch is now visible. On the iPhone: Settings > Privacy & Security > "
+                           "Developer Mode > On, then Restart. After the restart unlock it and tap Turn On."
+                           if code == 0 else usb.failure_text(err or out, "Could not show the Developer Mode switch"))
             else:
                 path = usb.download_wda_ipa(progress=lambda m: None)
                 msg = f"Saved {path}. Install it with Sideloadly using your Apple ID."
                 _show_in_explorer(path)
+        except usb.Cancelled:
+            msg = ""
         except usb.UsbError as e:
             msg = str(e)
         except Exception as e:  # e.g. a download cut off half-way: never leave the window busy
@@ -269,15 +281,20 @@ class SetupWindow(QDialog):
 
     def _on_action_done(self, action, message):
         self._busy = None
-        self.note.setText(message)
-        self.note.show()
+        if message:
+            self.note.setText(message)
+            self.note.show()
         self.status.setText("")
         self._set_busy(False)
-        QTimer.singleShot(1500, self, self.recheck)  # bound to the dialog: dropped if it is deleted
+        if not self._stop.is_set() and self.isVisible():
+            QTimer.singleShot(1500, self, self.recheck)  # bound to the dialog: dropped if it is deleted
 
 
 def _show_in_explorer(path):
+    if sys.platform != "win32":
+        return
     try:
         subprocess.Popen(["explorer", "/select,", str(path)])
     except OSError:
-        os.startfile(str(path.parent))
+        with contextlib.suppress(OSError, AttributeError):
+            os.startfile(str(path.parent))

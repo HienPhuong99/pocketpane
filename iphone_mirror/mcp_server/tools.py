@@ -3,10 +3,63 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import time
 from typing import Any
 
 from ..control.backend import DeviceManager
+
+
+def _req_float(args: dict[str, Any], key: str) -> float:
+    if key not in args or args[key] is None:
+        raise ValueError(f"missing required parameter: {key}")
+    val = args[key]
+    if isinstance(val, bool):
+        raise ValueError(f"{key} must be a finite number")
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        raise ValueError(f"{key} must be a finite number") from None
+    if not math.isfinite(num):
+        raise ValueError(f"{key} must be a finite number")
+    return num
+
+
+def _opt_float(args: dict[str, Any], key: str, default: float) -> float:
+    if key not in args or args[key] is None:
+        return default
+    return _req_float(args, key)
+
+
+def _opt_int(args: dict[str, Any], key: str, default: int) -> int:
+    if key not in args or args[key] is None:
+        return default
+    val = args[key]
+    if isinstance(val, bool):
+        raise ValueError(f"{key} must be an integer")
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        if math.isfinite(val) and val.is_integer():
+            return int(val)
+        raise ValueError(f"{key} must be an integer")
+    if isinstance(val, str):
+        try:
+            return int(val.strip())
+        except ValueError:
+            raise ValueError(f"{key} must be an integer") from None
+    raise ValueError(f"{key} must be an integer")
+
+
+def _req_str(args: dict[str, Any], key: str, allow_empty: bool = False) -> str:
+    if key not in args or args[key] is None:
+        raise ValueError(f"missing required parameter: {key}")
+    val = args[key]
+    if not isinstance(val, str):
+        raise ValueError(f"{key} must be a string")
+    if not allow_empty and not val.strip():
+        raise ValueError(f"{key} must not be empty")
+    return val
 
 
 def _text_result(data: Any, is_error: bool = False) -> dict[str, Any]:
@@ -239,7 +292,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "name": "iphone_batch",
         "description": (
             "Run up to 20 sequential actions (tap, tap_element, swipe, long_press, type_text, "
-            "press_button, launch_app, wait_for, sleep) in a single MCP call."
+            "press_button, launch_app, terminate_app, open_url, wait_for, sleep) in a single MCP call."
         ),
         "inputSchema": {
             "type": "object",
@@ -321,11 +374,13 @@ class IphoneMcpToolkit:
             if name == "iphone_list_devices":
                 return _text_result(self.manager.list_devices())
             if name == "iphone_select_device":
-                return _text_result(self.manager.select_device(str(args["udid"])))
+                return _text_result(self.manager.select_device(_req_str(args, "udid")))
             if name == "iphone_doctor":
                 return _text_result(self.manager.doctor())
 
             if name == "iphone_batch":
+                if "steps" not in args:
+                    raise ValueError("missing required parameter: steps")
                 res = self.manager.batch(args["steps"])
                 if not res.get("ok"):
                     return _text_result(res, is_error=True)
@@ -342,15 +397,25 @@ class IphoneMcpToolkit:
                 return _text_result(sess.status())
             if name == "iphone_screenshot":
                 region = None
-                if all(k in args and args[k] is not None for k in ("x", "y", "width", "height")):
-                    region = (float(args["x"]), float(args["y"]), float(args["width"]), float(args["height"]))
+                region_keys = ("x", "y", "width", "height")
+                present = [k for k in region_keys if k in args and args[k] is not None]
+                if 0 < len(present) < 4:
+                    raise ValueError("Partial screenshot region: provide all of x, y, width, height")
+                if len(present) == 4:
+                    rx = _req_float(args, "x")
+                    ry = _req_float(args, "y")
+                    rw = _req_float(args, "width")
+                    rh = _req_float(args, "height")
+                    if rw <= 0 or rh <= 0:
+                        raise ValueError("region width and height must be positive")
+                    region = (rx, ry, rw, rh)
                 png_bytes, meta = sess.screenshot(region=region)
                 return _image_result(png_bytes, meta)
             if name == "iphone_list_elements":
                 items = sess.list_elements(
                     filter_text=str(args.get("filter", "")),
-                    limit=int(args.get("limit", 150)),
-                    timeout=float(args.get("timeout", 8.0)),
+                    limit=_opt_int(args, "limit", 150),
+                    timeout=_opt_float(args, "timeout", 8.0),
                 )
                 return _text_result({"count": len(items), "elements": items})
             if name == "iphone_wait_for":
@@ -361,14 +426,14 @@ class IphoneMcpToolkit:
                         element_id=args.get("id"),
                         match=str(args.get("match", "auto")),
                         state=str(args.get("state", "appeared")),
-                        timeout=float(args.get("timeout", 5.0)),
+                        timeout=_opt_float(args, "timeout", 5.0),
                     )
                 )
             if name == "iphone_list_apps":
                 apps = sess.list_apps(include_system=bool(args.get("include_system", False)))
                 return _text_result({"count": len(apps), "apps": apps})
             if name == "iphone_tap":
-                res = sess.tap(float(args["x"]), float(args["y"]), count=int(args.get("count", 1)))
+                res = sess.tap(_req_float(args, "x"), _req_float(args, "y"), count=_opt_int(args, "count", 1))
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_tap_element":
                 res = sess.tap_element(
@@ -376,54 +441,55 @@ class IphoneMcpToolkit:
                     kind=args.get("kind"),
                     element_id=args.get("id"),
                     match=str(args.get("match", "auto")),
-                    index=int(args.get("index", 0)),
+                    index=_opt_int(args, "index", 0),
                     scroll=args.get("scroll"),
-                    max_scrolls=int(args.get("max_scrolls", 8)),
+                    max_scrolls=_opt_int(args, "max_scrolls", 8),
                 )
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_swipe":
                 res = sess.swipe(
-                    float(args["x1"]),
-                    float(args["y1"]),
-                    float(args["x2"]),
-                    float(args["y2"]),
-                    duration=float(args.get("duration", 0.35)),
+                    _req_float(args, "x1"),
+                    _req_float(args, "y1"),
+                    _req_float(args, "x2"),
+                    _req_float(args, "y2"),
+                    duration=_opt_float(args, "duration", 0.35),
                 )
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_long_press":
                 res = sess.long_press(
-                    float(args["x"]),
-                    float(args["y"]),
-                    seconds=float(args.get("seconds", 1.0)),
+                    _req_float(args, "x"),
+                    _req_float(args, "y"),
+                    seconds=_opt_float(args, "seconds", 1.0),
                 )
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_type_text":
-                res = sess.type_text(str(args["text"]))
+                res = sess.type_text(_req_str(args, "text", allow_empty=True))
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_press_button":
-                res = sess.press_button(str(args["button"]))
+                res = sess.press_button(_req_str(args, "button"))
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_launch_app":
                 res = sess.launch_app(
-                    str(args["bundle_id"]),
+                    _req_str(args, "bundle_id"),
                     kill_existing=bool(args.get("kill_existing", False)),
                 )
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_terminate_app":
-                res = sess.terminate_app(str(args["bundle_id"]))
+                res = sess.terminate_app(_req_str(args, "bundle_id"))
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_open_url":
-                res = sess.open_url(str(args["url"]))
+                res = sess.open_url(_req_str(args, "url"))
                 return self._follow_up(sess, res, then_mode)
             if name == "iphone_scroll_collect":
+                x_val = _req_float(args, "x") if "x" in args and args["x"] is not None else None
                 return _text_result(
                     sess.scroll_collect(
                         scroll=str(args.get("scroll", "down")),
                         filter_text=str(args.get("filter", "")),
                         until=args.get("until"),
-                        max_scrolls=int(args.get("max_scrolls", 8)),
-                        limit=int(args.get("limit", 150)),
-                        x=args.get("x"),
+                        max_scrolls=_opt_int(args, "max_scrolls", 8),
+                        limit=_opt_int(args, "limit", 150),
+                        x=x_val,
                     )
                 )
         except Exception as exc:
