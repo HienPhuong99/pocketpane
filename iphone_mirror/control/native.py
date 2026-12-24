@@ -359,6 +359,12 @@ def match_element(
     return hits[index] if 0 <= index < len(hits) else None
 
 
+def element_contains(el: dict[str, Any], text: str) -> bool:
+    """The filter of list_elements, for elements that were read without it."""
+    fields = ("type", "label", "caption", "name", "spoken_description", "id", "value")
+    return text.strip().lower() in " ".join(str(el.get(k) or "") for k in fields).lower()
+
+
 def _element_key(el: dict[str, Any]) -> tuple[str, ...]:
     return tuple(
         str(v or "")
@@ -370,11 +376,11 @@ def dedupe_elements(
     existing: list[dict[str, Any]],
     new_items: list[dict[str, Any]],
     previous: list[dict[str, Any]] | None = None,
-    down: bool = True,
 ) -> list[dict[str, Any]]:
     """Append the elements of ``new_items`` that were not on the ``previous`` screen (default:
     ``existing``). Scrolling moves the elements that stay visible, so the distance is read from
-    those that occur once on both screens. Equal rows ("Edit", "Edit", ...) are thus kept apart."""
+    those that occur once on both screens. Equal rows ("Edit", "Edit", ...) are thus kept apart.
+    Pass whole screens: a filtered one may have nothing left to read the distance from."""
     before: dict[tuple, list] = {}
     for el in existing if previous is None else previous:
         before.setdefault(_element_key(el), []).append(el.get("point"))
@@ -385,7 +391,7 @@ def dedupe_elements(
         old = before.get(key, ())
         if pt and times[key] == 1 and len(old) == 1 and old[0]:
             dy = round(pt[1] - old[0][1])
-            if dy < 0 if down else dy > 0:  # scrolling down moves the content up
+            if abs(dy) > 2:  # else it does not scroll; either direction: lists bounce at the end
                 moves[dy] += 1
 
     def seen(el: dict[str, Any], dy: float, tolerance: float) -> bool:
@@ -402,7 +408,7 @@ def dedupe_elements(
     left = list(new_items)
     if moves:
         shift = moves.most_common(1)[0][0]
-        left = [e for e in left if not seen(e, shift, max(2.0, (e.get("frame") or {}).get("height", 0) / 2))]
+        left = [e for e in left if not seen(e, shift, max(2.0, ((e.get("frame") or {}).get("height") or 0) / 2))]
     # what is left is new, or does not scroll (title, tab bar)
     return existing + [e for e in left if not seen(e, 0, 2.0)]
 
@@ -423,14 +429,23 @@ class _AsyncLoop:
         self._loop.run_forever()
 
     def call(self, coro, timeout: float = 60.0):
-        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        ended = threading.Event()
+
+        async def run():
+            try:
+                return await coro
+            finally:
+                ended.set()
+
+        fut = asyncio.run_coroutine_threadsafe(run(), self._loop)
         try:
             return fut.result(timeout=timeout)
         except TimeoutError:
             if fut.done():
                 raise  # raised by the command itself
             fut.cancel()  # or it would go on typing / tapping behind the next command
-            raise NativeError(f"The iPhone did not finish within {timeout:.0f} s; the command was stopped "
+            ended.wait(3.0)  # until it has released the keys
+            raise NativeError(f"The iPhone did not finish within {timeout:g} s; the command was stopped "
                               "and may have been carried out in part") from None
 
     def stop(self):
@@ -1096,10 +1111,10 @@ class NativeSession:
             matched = None
 
             for step in range(max_scrolls + 1):
-                page = self.list_elements(filter_text=filter_text, limit=limit, timeout=6.0)
-                prev_len = len(collected)
-                collected = dedupe_elements(collected, page, previous, direction == "down")[:limit]
+                page = self.list_elements(limit=400, timeout=6.0)
+                fresh = dedupe_elements([], page, previous)
                 previous = page
+                collected = (collected + [e for e in fresh if element_contains(e, filter_text)])[:limit]
 
                 if until:
                     matched = match_element(page, text=until, match="auto")
@@ -1109,7 +1124,7 @@ class NativeSession:
                 if len(collected) >= limit:
                     reason = "limit"
                     break
-                if step > 0 and len(collected) == prev_len:
+                if step > 0 and not fresh:
                     reason = "end"
                     break
                 if step >= max_scrolls:

@@ -17,6 +17,7 @@ from .native import (
     NativeSession,
     _require_finite,
     dedupe_elements,
+    element_contains,
     match_element,
     process_screenshot_png,
 )
@@ -38,6 +39,12 @@ _BATCH_ACTIONS = {  # action -> parameters it cannot do without
     "terminate_app": ("bundle_id",),
     "open_url": ("url",),
     "wait_for": (),
+}
+_BATCH_NUMBERS = ("x", "y", "x1", "y1", "x2", "y2", "count", "index", "max_scrolls", "seconds", "duration", "timeout")
+_BATCH_CHOICES = {
+    "scroll": ("down", "up"),
+    "match": ("auto", "exact", "contains"),
+    "state": ("appeared", "disappeared"),
 }
 
 
@@ -425,10 +432,10 @@ class WdaBackendSession:
             reason = "max_scrolls"
             matched = None
             for step in range(max_scrolls + 1):
-                page = self.list_elements(filter_text=filter_text, limit=limit)
-                prev_len = len(collected)
-                collected = dedupe_elements(collected, page, previous, direction == "down")[:limit]
+                page = self.list_elements(limit=400)
+                fresh = dedupe_elements([], page, previous)
                 previous = page
+                collected = (collected + [e for e in fresh if element_contains(e, filter_text)])[:limit]
                 if until:
                     matched = match_element(page, text=until, match="auto")
                     if matched is not None:
@@ -437,7 +444,7 @@ class WdaBackendSession:
                 if len(collected) >= limit:
                     reason = "limit"
                     break
-                if step > 0 and len(collected) == prev_len:
+                if step > 0 and not fresh:
                     reason = "end"
                     break
                 if step >= max_scrolls:
@@ -636,6 +643,8 @@ class DeviceManager:
         if len(steps) > MAX_BATCH_STEPS:
             raise ValueError(f"batch supports at most {MAX_BATCH_STEPS} steps, got {len(steps)}")
 
+        # everything that can be checked is checked before the first step touches the iPhone
+        steps = [{k: v for k, v in s.items() if v is not None} if isinstance(s, dict) else s for s in steps]
         parsed_actions: list[str] = []
         for idx, step in enumerate(steps):
             if not isinstance(step, dict):
@@ -645,13 +654,19 @@ class DeviceManager:
                 raise ValueError(f"step {idx} missing 'action'")
             if action not in _BATCH_ACTIONS:
                 raise ValueError(f"unsupported batch action at step {idx}: {action!r}")
-            missing = [k for k in _BATCH_ACTIONS[action] if step.get(k) is None]
-            if missing:
-                raise ValueError(f"step {idx} ({action}) missing: {', '.join(missing)}")
-            if action in ("tap_element", "wait_for") and not any(step.get(k) for k in ("text", "kind", "id")):
+            blank = [k for k in _BATCH_ACTIONS[action] if k not in step or (k != "text" and not str(step[k]).strip())]
+            if blank:
+                raise ValueError(f"step {idx} ({action}) missing: {', '.join(blank)}")
+            if action in ("tap_element", "wait_for") and not any(
+                str(step.get(k, "")).strip() for k in ("text", "kind", "id")
+            ):
                 raise ValueError(f"step {idx} ({action}) needs at least one of: text, kind, id")
-            if action == "sleep" and "seconds" in step:
-                _require_finite(step["seconds"], f"step {idx} seconds")
+            for key in _BATCH_NUMBERS:
+                if key in step:
+                    _require_finite(step[key], f"step {idx} {key}")
+            for key, allowed in _BATCH_CHOICES.items():
+                if key in step and str(step[key]).strip().lower() not in allowed:
+                    raise ValueError(f"step {idx} {key} must be one of: {', '.join(allowed)}")
             parsed_actions.append(action)
 
         results: list[dict[str, Any]] = []

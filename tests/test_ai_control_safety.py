@@ -63,17 +63,27 @@ class ToolTest(unittest.TestCase):
 
     def test_batch_checks_every_step_first(self):
         tap = {"action": "tap", "x": 1, "y": 2}
-        for bad in ({"action": "type_text"}, {"action": "swipe", "x1": 1}, {"action": "tap_element", "label": "Cancel"}):
+        for bad in (
+            {"action": "type_text"},
+            {"action": "swipe", "x1": 1},
+            {"action": "tap_element", "label": "Cancel"},
+            {"action": "tap_element", "text": "   "},
+            {"action": "tap_element", "text": "Cancel", "scroll": "left"},
+            {"action": "tap", "x": "oops", "y": 2},
+            {"action": "wait_for", "text": "Cancel", "timeout": "soon"},
+            {"action": "launch_app", "bundle_id": " "},
+        ):
             error, res = self.call("iphone_batch", steps=[tap, bad])
             self.assertTrue(error)
             self.assertIn("step 1", res["error"])
         self.wda.tap.assert_not_called()
+        self.assertFalse(self.call("iphone_batch", steps=[{**tap, "count": None}])[0])
 
 
 class ScrollCollectTest(unittest.TestCase):
     """40 rows, each with an "Edit" button, below a title that does not scroll."""
 
-    def collect(self, direction, row):
+    def collect(self, direction, row, **args):
         end = 40 * row - 730
         start = 0 if direction == "down" else end
         offset = [start]
@@ -101,7 +111,7 @@ class ScrollCollectTest(unittest.TestCase):
             offset[0] = start
             sess.list_elements, sess.swipe = elements, swipe
             with mock.patch.object(time, "sleep"):
-                yield sess.scroll_collect(scroll=direction, max_scrolls=15)
+                yield sess.scroll_collect(scroll=direction, max_scrolls=15, **args)
 
     def test_every_row_exactly_once(self):
         # 312.28 pt is one scroll: rows of a quarter of that land exactly where another row was
@@ -111,6 +121,19 @@ class ScrollCollectTest(unittest.TestCase):
                 self.assertEqual(res["reason"], "end")
                 self.assertEqual(labels.count("Edit"), 40)
                 self.assertEqual(sorted(labels), sorted(["Title"] + ["Edit"] * 40 + [f"Row {i}" for i in range(40)]))
+
+
+    def test_filter(self):
+        for text, want in (("edit", 40), ("row 39", 1)):  # row 39 is several screens away
+            for res in self.collect("down", 44, filter_text=text):
+                self.assertEqual((res["count"], res["reason"]), (want, "end"))
+
+    def test_bounce_and_incomplete_frames(self):
+        def page(y, **more):
+            return [{"label": f"Row {i}", "point": [195, y + i * 44], **more} for i in range(2)]
+
+        self.assertEqual(len(native.dedupe_elements(page(200), page(205))), 2)
+        self.assertEqual(len(native.dedupe_elements(page(200), page(150, frame={"height": None}))), 2)
 
 
 class TimeoutTest(unittest.TestCase):
@@ -138,9 +161,8 @@ class TimeoutTest(unittest.TestCase):
 
         with self.assertRaisesRegex(native.NativeError, "did not finish"):
             runner.call(sess._async_type_text("\b" * 200), timeout=0.3)
-        time.sleep(0.2)
         n = len(sent)
-        self.assertEqual(sent[-1], ())
+        self.assertEqual(sent[-1], ())  # already now, before the next command can start
         time.sleep(0.2)
         self.assertEqual(len(sent), n)  # nothing goes on in the background
 
