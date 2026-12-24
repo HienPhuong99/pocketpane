@@ -1,5 +1,6 @@
 """The PC side of remote control: the dialog with the QR code, the question whether a device may come in, and the
 bar that says who is controlling."""
+import contextlib
 import ctypes
 import logging
 import secrets
@@ -189,8 +190,12 @@ class RemoteControl(QObject):
         def ask(*a):
             self._ask.emit(remote, *a)
             return lambda: self._asked.emit(remote)
+
+        def changed(*a):
+            with contextlib.suppress(RuntimeError):  # the window is gone already: the tunnel still has to be stopped
+                self._change.emit(remote, *a)
         remote = server.Remote(target, pin=self.pin, bitrate=8_000_000 if near else 4_000_000, ask=ask,
-                               on_change=lambda *a: self._change.emit(remote, *a))
+                               on_change=changed)
         self.remote = remote
         self.near.setEnabled(False)
         self.far.setEnabled(False)

@@ -8,6 +8,7 @@ phone area goes to the iPhone. Click = tap, press and hold = long press, drag =
 swipe, double-click = double tap, wheel = scroll, typing = text. The window is
 then moved by dragging the top bar or with Alt+drag anywhere.
 """
+import contextlib
 import functools
 import logging
 import math
@@ -458,6 +459,8 @@ class PhoneWindow(QWidget):
 
     def on_frame(self, arr, src_w, src_h):
         """A decoded frame. arr is None while the window is hidden (see _update_visible)."""
+        if src_w <= 0 or src_h <= 0:
+            return
         # A frame normally repaints only the phone screen. The whole window is needed when the
         # first picture of a session arrives (the bezel changes), and while the stream info box
         # is shown (in a small window it reaches past the phone screen).
@@ -1756,7 +1759,12 @@ class PhoneWindow(QWidget):
                 return
             folder = Path.home() / "Pictures" / APP_NAME
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / time.strftime("iPhone %Y-%m-%d %H-%M-%S.png")
+            stamp = time.strftime("%Y-%m-%d %H-%M-%S")
+            path = folder / f"iPhone {stamp}.png"
+            n = 1
+            while path.exists():
+                n += 1
+                path = folder / f"iPhone {stamp} ({n}).png"
             if not img.save(str(path)):  # Qt reports a full disk or a denied folder only this way
                 raise OSError(f"could not write {path}")
             self._notify_saved("Screenshot saved", path)
@@ -1774,7 +1782,8 @@ class PhoneWindow(QWidget):
         for folder in (self._saved_folder, Path.home() / "Pictures" / APP_NAME):
             if folder is not None:
                 folder.mkdir(parents=True, exist_ok=True)
-                os.startfile(str(folder))
+                with contextlib.suppress(OSError, AttributeError):
+                    os.startfile(str(folder))
                 return
 
     def _toggle_recording(self):
@@ -1823,7 +1832,8 @@ class PhoneWindow(QWidget):
 
     def _open_saved_folder(self):
         if self._saved_folder and self._saved_folder.exists():
-            os.startfile(str(self._saved_folder))
+            with contextlib.suppress(OSError, AttributeError):
+                os.startfile(str(self._saved_folder))
 
     def _save_pos(self):
         if self.fullscreen:

@@ -154,7 +154,7 @@ class AudioStream:
             self._data(pkt[4:])
 
     def _data(self, pkt: bytes):
-        if len(pkt) < 12:
+        if len(pkt) <= 12:  # empty payload would flush FFmpeg's decoder into permanent EOF
             return
         seq = int.from_bytes(pkt[2:4], "big")
         if self._last_seq is not None:
@@ -165,6 +165,8 @@ class AudioStream:
         payload = pkt[12:]
         n = len(payload) // 16 * 16
         clear = self._cipher.decryptor().update(payload[:n]) + payload[n:]
+        if not clear:
+            return
         try:
             frames = self.codec.decode(av.Packet(clear))
         except av.error.FFmpegError as e:
