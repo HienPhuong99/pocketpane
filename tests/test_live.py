@@ -46,6 +46,103 @@ def device(turn=0):
     return d, sess._hid
 
 
+class NoticeTest(unittest.TestCase):
+    SAID = {"processName": "SpringBoard", "data": "ZALO, now, An, xin chao, ban"}
+
+    def test_only_a_banner_counts(self):
+        self.assertEqual(live.banner(self.SAID), ("ZALO", "An, xin chao, ban"))
+        for other in ({**self.SAID, "processName": "Maps"}, {**self.SAID, "data": "Silent mode, on"},
+                      {**self.SAID, "data": None}, {}):
+            self.assertIsNone(live.banner(other))
+
+    def test_shown_once_while_wanted_and_again_after_the_connection_was_lost(self):
+        d, _ = device()
+        self.addCleanup(d.session.close)
+        trees, got = [], []
+
+        async def tree(rsd):
+            trees.append(mock.Mock(closed=False, close=mock.AsyncMock(), frontmost_app=mock.AsyncMock()))
+            return trees[-1]
+
+        async def run():
+            real = asyncio.sleep
+            with mock.patch.object(live.axtree.AXTree, "open", tree), \
+                    mock.patch.object(live.asyncio, "sleep", lambda s: real(0)):
+                task = asyncio.create_task(d._listen())
+                for _ in range(10):
+                    await real(0)
+                self.assertEqual(trees, [])  # nobody wants them: the iPhone is left alone
+                d.notices = lambda *a: got.append(a)
+                for _ in range(10):
+                    await real(0)
+                for said in (self.SAID, self.SAID, {**self.SAID, "data": "ZALO, now, An, alo"}):
+                    trees[0].on_notice(said)
+                trees[0].closed = True
+                for _ in range(20):
+                    await real(0)
+                self.assertEqual(len(trees), 2)
+                d.notices = None
+                for _ in range(10):
+                    await real(0)
+                trees[1].on_notice(self.SAID)
+                task.cancel()
+                await asyncio.wait({task})
+            for t in trees:
+                t.close.assert_awaited_once()
+
+        asyncio.run(run())
+        self.assertEqual(got, [("ZALO", "An, xin chao, ban"), ("ZALO", "An, alo")])
+
+    def test_only_a_service_silent_twice_is_ended(self):
+        no, locked = live.axtree.NoAnswer("hung"), live.axtree.AXTreeError("locked")
+        for answers, opened, ended in (
+                ([None, no, None, no, locked, no, None], 1, 0),  # slow now and then, as while the iPhone is locked
+                ([None, no, no, None], 2, 1)):
+            with self.subTest(answers=answers):
+                d, _ = device()
+                self.addCleanup(d.session.close)
+                d.notices = mock.Mock()
+                front = mock.AsyncMock(side_effect=answers + [None] * 1000)
+                trees = []
+
+                async def tree(rsd):
+                    trees.append(mock.Mock(closed=False, close=mock.AsyncMock(), frontmost_app=front))
+                    return trees[-1]
+
+                async def run():
+                    real = asyncio.sleep
+                    with mock.patch.object(live.axtree.AXTree, "open", tree), mock.patch.object(live, "LISTEN_S", 0), \
+                            mock.patch.object(live.asyncio, "sleep", lambda s: real(0)), \
+                            mock.patch.object(d.session, "_async_restart_ax_service", mock.AsyncMock()) as restart:
+                        task = asyncio.create_task(d._listen())
+                        while front.await_count < len(answers) + 2:
+                            await real(0)
+                        task.cancel()
+                        await asyncio.wait({task})
+                        self.assertEqual((len(trees), restart.await_count), (opened, ended))
+
+                asyncio.run(asyncio.wait_for(run(), 10))
+                for t in trees:
+                    t.close.assert_awaited_once()
+
+    def test_closing_a_connection_can_be_cancelled(self):
+        async def run():
+            tree = live.axtree.AXTree(mock.Mock(close=mock.AsyncMock()))
+            tree._reader = asyncio.create_task(asyncio.sleep(9))
+            await asyncio.sleep(0)
+            task = asyncio.create_task(tree.close())
+            await asyncio.sleep(0)
+            task.cancel()
+            await asyncio.wait({task})
+            self.assertTrue(task.cancelled())  # else a cancelled _listen would go on for ever
+            tree._connection.close.assert_awaited_once()
+
+        asyncio.run(run())
+
+    def test_the_lock_button_is_only_tapped(self):
+        self.assertLess(native.BUTTON_MAP["lock"][2], 0.3)  # held longer it opens Siri
+
+
 class TouchTest(unittest.TestCase):
     def test_a_turned_screen_is_touched_where_the_picture_shows_it(self):
         marked = np.zeros((40, 20), np.uint8)
@@ -132,6 +229,23 @@ class TouchTest(unittest.TestCase):
         d.touches(((0, 0.3, 0.3, True), (1, 0.2, 0.4, False)))
         d.touches(((0, 0.3, 0.3, True), (1, 0.6, 0.6, True)))
         self.assertEqual([len(r) for r in hid.reports], [1, 2])
+
+    def test_home_leaves_the_app_switcher(self):
+        d, _ = device()
+        self.addCleanup(d.session.close)
+        edge = mock.AsyncMock()
+        edge.__aenter__.return_value = edge
+        with mock.patch.object(live, "IndigoHIDService", return_value=edge), \
+                mock.patch.object(d, "press_button") as press:
+            d.home()
+            edge.send_digitizer.assert_not_called()
+            d.app_switcher()
+            d.home()
+            swipe = edge.send_digitizer.call_args_list
+            self.assertEqual((swipe[0].args[1], swipe[-1].args[2]), (1, live.DIGITIZER_EVENT_END))
+            d.home()
+            self.assertEqual(len(edge.send_digitizer.call_args_list), len(swipe))  # only once
+            self.assertEqual(press.call_count, 3)
 
 
 class SharedStreamTest(unittest.TestCase):

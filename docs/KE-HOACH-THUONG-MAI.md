@@ -170,7 +170,7 @@ Mirror-only thì khó đòi cao hơn Reflector; khi phần điều khiển cài 
 - Hệ thống tài khoản, máy chủ riêng, đồng bộ đám mây.
 - Vượt DRM (Netflix, Apple TV) – rủi ro pháp lý trực tiếp.
 - Bản macOS/Linux – macOS đã có sẵn tính năng này, Linux đã có UxPlay.
-- Thông báo iPhone trên PC, kéo thả file – không làm được qua AirPlay/WDA (đã ghi trong `PLAN.md`).
+- Thông báo iPhone trên PC, kéo thả file – không làm được qua AirPlay/WDA (đã ghi trong `PLAN.md`); với iOS 27 trở lên đã có cả hai, qua kết nối trực tiếp.
 - Thu thập dữ liệu sử dụng tự động – app nhìn thấy màn hình điện thoại, người dùng rất nhạy cảm.
 
 ## 8. Chi phí và chỉ số

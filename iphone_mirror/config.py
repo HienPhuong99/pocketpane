@@ -37,6 +37,13 @@ DEFAULTS = {
     # identity, generated on first start
     "mac": "",
     "ed25519_seed": "",
+    "ai_model": "haiku",  # see ai.MODELS
+    "ai_allowed": False,  # the user knows that Claude is shown the iPhone's screen
+    "ai_allowed_google": False,  # ... and that Gemini is
+    "ai_saved": [],  # requests kept for the menu; replace the list, never change it in place
+    "recent_apps": [],  # bundle ids opened with Ctrl+O, the last one first
+    "notifications": True,  # show the iPhone's notifications on this PC (iOS 27+)
+    "language": "",  # en or vi; "" = as Windows, see lang.use
     "license": "",  # key from tools/make_key.py, asked for at the first start
 }
 

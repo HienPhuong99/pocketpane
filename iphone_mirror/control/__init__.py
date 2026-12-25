@@ -250,7 +250,7 @@ class Controller:
                 continue  # falling behind: drop stale drags
             try:
                 self._execute(wda, *cmd)
-            except WDAError as e:
+            except Exception as e:  # one command that failed does not end the control
                 if run.stop.is_set():
                     return
                 log.warning("command %s failed: %s", cmd[0], e)
@@ -357,6 +357,28 @@ class Controller:
         if text:
             self._put("type", text.replace("\r\n", "\n").replace("\r", "\n"))
 
+    def keys(self, held, repeat=False):
+        """A key by its HID usage, after the modifiers to hold (only if live). A repeat, of a key that is held
+        down, is left out while the iPhone is still busy: it would go on after the key is released."""
+        run = self._run
+        if not (repeat and run is not None and not run.q.empty()):
+            self._put("keys", *held)
+
+    def copy(self, got):
+        """Copy on the iPhone; got(text) is called on the control thread (only if live)."""
+        self._put("copy", got)
+
+    def ask(self, what, got):
+        """Read something from the iPhone (only if live): "apps" or "elements". got(answer) is called on the
+        control thread, with None if it failed."""
+        self._put("ask", what, got)
+
+    def launch(self, bundle_id):
+        self._put("launch", bundle_id)
+
+    def paste_image(self, png):
+        self._put("paste_image", png)
+
     def home(self):
         self._put("home")
 
@@ -402,6 +424,25 @@ class Controller:
             return
         if kind == "touches":
             wda.touches(a[0])
+            return
+        if kind == "keys":
+            wda.press_keys(*a)
+            return
+        if kind == "copy":
+            a[0](wda.copy_text())
+            return
+        if kind == "ask":
+            answer = None
+            try:
+                answer = getattr(wda, a[0])()
+            finally:
+                a[1](answer)
+            return
+        if kind == "launch":
+            wda.launch(a[0])
+            return
+        if kind == "paste_image":
+            wda.paste_image(a[0])
             return
         if kind == "open_url":
             wda.open_url(a[0])

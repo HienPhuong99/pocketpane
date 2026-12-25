@@ -30,7 +30,7 @@ from pymobiledevice3.remote.core_device.screen_stream import (
 )
 
 from ..video import avcc_to_annexb
-from . import usb
+from . import axtree, usb
 from .native import HID_MAX, NativeSession, claim_live
 from .setup import NATIVE_IOS_MIN
 from .wda import WDA, WDAError
@@ -43,12 +43,24 @@ logging.getLogger("pymobiledevice3.remote.core_device.screen_stream").addFilter(
 TICK_S = 0.008  # one touch report, about what an iPhone screen sends itself
 GLIDE_EASE = 0.22  # part of the way left that the wheel's finger moves in one tick
 GLIDE_START = 0.012  # ... this much has iOS see a scroll; the list only follows what comes after it
+LISTEN_S = 60  # how often to ask whether the service that tells about notifications still answers
 GLIDE_MIN = 0.025  # of the height: less than this would be a tap, not a scroll
 
 
 def turn_back(x, y, turn):
     """A point on the picture as shown (fractions) -> on the iPhone's screen, which is always upright."""
     return {90: (y, 1 - x), 180: (1 - x, 1 - y), 270: (1 - y, x)}.get(turn % 360, (x, y))
+
+
+def banner(data):
+    """(app, text) of the notification that iOS shows, from what it says about it; None if it is something else."""
+    text = data.get("data")
+    if data.get("processName") != "SpringBoard" or not isinstance(text, str):
+        return None
+    # "APP, now, title, message". ponytail: an app with ", " in its name is cut there, and title and message
+    # stay together; reading the banner's own elements would tell them apart
+    parts = text.split(", ", 2)
+    return (parts[0], parts[2]) if len(parts) == 3 else None
 
 
 class _Server(ScreenStreamServer):
@@ -74,6 +86,7 @@ class NativeDevice(WDA):
         self.on_lost = on_lost
         self._server = None
         self._tasks = []
+        self._runner = None  # of the session, while connected: it takes a new one for a new connection
         self._claim = None
         self._roll = None  # task: the finger that follows the mouse wheel
         self._left = 0.0  # how far it still has to go, fraction of the height
@@ -82,7 +95,9 @@ class NativeDevice(WDA):
         self._several = False  # more than one finger came down since the screen was last untouched
         self._deaf = set()  # fingers that came down during a swipe from the bottom edge, which has only one
         self._edge = None  # IndigoHIDService while a finger that came up from the bottom edge is down
+        self._switched = -99.0  # when the app switcher may have been opened last
         self._sps = self._crop = None
+        self.notices = None  # notices(app, text) gets each notification iOS shows, on another thread
 
     # ---- connection
     def open(self):
@@ -97,6 +112,7 @@ class NativeDevice(WDA):
     async def _open(self):
         s = self.session
         await s._async_close_hid()
+        self._runner = s._runner
         s.live = True  # the stream below lets touches through, they need none of their own
         self._server = server = _Server(s._rsd, s._async_close_hid)
         video, audio = asyncio.Queue(600), asyncio.Queue(50)
@@ -105,7 +121,8 @@ class NativeDevice(WDA):
         self.screen.live_start(s.device_name)
         serve = asyncio.create_task(server.serve())
         ready = asyncio.create_task(server._stream_ready.wait())
-        self._tasks = [serve, asyncio.create_task(self._video(video)), asyncio.create_task(self._audio(audio))]
+        self._tasks = [serve, asyncio.create_task(self._video(video)), asyncio.create_task(self._audio(audio)),
+                       asyncio.create_task(self._listen())]
         await asyncio.wait({serve, ready}, timeout=25, return_when=asyncio.FIRST_COMPLETED)
         ready.cancel()
         if serve.done():
@@ -118,8 +135,55 @@ class NativeDevice(WDA):
             await asyncio.sleep(0.05)  # somebody was only looking
         serve.add_done_callback(lambda t: self._tasks and self.on_lost())  # not when close() ends it
 
+    async def _listen(self):
+        """Hand the iPhone's notifications to ``notices``, over a connection of its own: iOS sends them by itself."""
+        last, said = None, 0.0  # iOS sends everything twice
+
+        def heard(data):
+            nonlocal last, said
+            found, now, show = banner(data), time.monotonic(), self.notices
+            if found and show and (found != last or now - said > 2):
+                last, said = found, now
+                show(*found)
+
+        told = None  # the last thing written to the log
+        silent = 0  # times in a row that the service did not answer. Once is normal while the iPhone is locked
+        while True:
+            tree = None
+            try:
+                if self.notices:
+                    tree = await axtree.AXTree.open(self.session._rsd)
+                    tree.on_notice = heard
+                    due = 0.0
+                    while self.notices and not tree.closed:
+                        if time.monotonic() >= due:
+                            try:
+                                await tree.frontmost_app()
+                                silent = 0
+                            except axtree.NoAnswer:
+                                if silent:
+                                    raise
+                                silent = 1
+                            except axtree.AXTreeError:  # it answered, or the connection is closed
+                                silent = 0
+                            due = time.monotonic() + LISTEN_S
+                        await asyncio.sleep(1)
+            except Exception as e:
+                if str(e) != told:
+                    told = str(e)
+                    log.info("not listening for notifications: %s", e)
+                silent += isinstance(e, axtree.NoAnswer)
+                if silent > 1:
+                    silent = 0
+                    with contextlib.suppress(Exception):
+                        await self.session._async_restart_ax_service()
+            finally:
+                if tree is not None:
+                    await tree.close()
+            await asyncio.sleep(3)
+
     def alive(self):
-        return bool(self._tasks) and not self._tasks[0].done()
+        return bool(self._tasks) and not self._tasks[0].done() and self.session._runner is self._runner
 
     def close(self):
         if self._tasks:
@@ -192,6 +256,7 @@ class NativeDevice(WDA):
         turn, first, self._pressed = self._server._display_rotation, down and not self._pressed, down
         if first and y > 0.985 and not turn:
             # iOS takes a swipe up from the bottom (go home, switch apps) only from touches marked as such
+            self.session._word = ""  # another app may come to the front
             self._edge = IndigoHIDService(self.session._rsd)
             await self._edge.connect()
         if self._edge is not None:
@@ -201,6 +266,7 @@ class NativeDevice(WDA):
                 await edge.send_digitizer(x, y, kind, edge=DIGITIZER_EDGE_BOTTOM)
             finally:
                 if not down:
+                    self._switched = time.monotonic()
                     self._edge = None
                     await edge.close()
             return
@@ -332,13 +398,34 @@ class NativeDevice(WDA):
     def type_text(self, text):
         self.session.type_text(text)
 
+    def press_keys(self, *held):
+        self.session.press_keys(*held)
+
+    def copy_text(self):
+        return self.session.copy_text()
+
+    def paste_image(self, png):
+        self.session.paste_image(png)
+
     def press_button(self, name):
         self.session.press_button({"volumeUp": "volume_up", "volumeDown": "volume_down"}.get(name, name))
 
     def home(self):
-        self.press_button("home")
+        async def flick():
+            await self._stop_roll()
+            for i in range(9):
+                await self._finger(0.5, 1 - i * 0.06, i < 8)
+                await asyncio.sleep(0.012)
+        # In the app switcher the Home button returns to the app; a swipe up goes home from there too.
+        if time.monotonic() - self._switched < 60 and not self._server._display_rotation:
+            self._call(flick())
+            self._switched = -99.0
+        self.press_button("home")  # also wakes the screen
 
     def app_switcher(self):
+        self.session._word = ""
+        self._switched = time.monotonic()
+
         async def go():
             async with IndigoHIDService(self.session._rsd) as button:
                 for state in (HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP) * 2:  # the Home button, twice
@@ -355,6 +442,15 @@ class NativeDevice(WDA):
 
     def open_url(self, url):
         self.session.open_url(url)
+
+    def launch(self, bundle_id):
+        self.session.launch_app(bundle_id)
+
+    def apps(self):
+        return self.session.list_apps(raw=True)
+
+    def elements(self):
+        return self.session.list_elements(limit=400)
 
 
 def open_device(screen, on_lost):

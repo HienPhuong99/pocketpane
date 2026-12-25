@@ -1,0 +1,294 @@
+"""The window's texts in Vietnamese. They are English in the code; t() is called where they are shown.
+{} stands for a part that changes: a name, a number, an error. A text that is missing here stays English."""
+import re
+
+VI = {
+    # top bar, messages
+    "Control on": "Đang điều khiển",
+    "Starting control...": "Đang bật điều khiển...",
+    "Control error": "Lỗi điều khiển",
+    "Control error: {}": "Lỗi điều khiển: {}",
+    "Looking for the iPhone (cable or the same Wi-Fi)...": "Đang tìm iPhone (qua cáp hoặc cùng Wi-Fi)...",
+    "Looking for WebDriverAgent...": "Đang tìm WebDriverAgent...",
+    "Full screen - Esc stops the AI, F11 leaves": "Toàn màn hình - Esc dừng AI, F11 thoát",
+    "Full screen - press F11 or Esc to leave": "Toàn màn hình - Esc hoặc F11 để thoát",
+    "Starts with Windows, in the tray": "Sẽ mở cùng Windows, nằm ở khay hệ thống",
+    "Does not start with Windows": "Không mở cùng Windows",
+    "{} is allowed - connect it again": "Đã cho phép {} - hãy kết nối lại",
+    "Only allowed iPhones can connect": "Chỉ iPhone đã cho phép mới kết nối được",
+    "Any iPhone on this network can connect": "Mọi iPhone trong mạng này đều kết nối được",
+    "Removed - it has to be allowed again": "Đã xóa - lần sau phải cho phép lại",
+    "Applies the next time the iPhone connects": "Có hiệu lực từ lần kết nối sau",
+    "This PC is not connected to a network": "PC chưa kết nối mạng",
+    "Opened on the iPhone": "Đã mở trên iPhone",
+    "iPhone control is not available": "Không dùng được điều khiển iPhone",
+    "iPhone control is still starting...": "Điều khiển iPhone đang bật...",
+    "Turn on iPhone control first (Ctrl+U)": "Hãy bật điều khiển iPhone trước (Ctrl+U)",
+    "Copying needs iOS 27 or later": "Cần iOS 27 trở lên để sao chép",
+    "This needs iOS 27 or later": "Cần iOS 27 trở lên",
+    "Copied to the PC: {}": "Đã chép sang PC: {}",
+    "No text was copied on the iPhone": "iPhone chưa chép chữ nào",
+    "The clipboard has no text": "Clipboard không có chữ",
+    "Only the first {} characters are pasted": "Chỉ dán {} ký tự đầu",
+    "Shown in Screen Mirroring": "Đang hiện trong Phản chiếu màn hình",
+    "Hidden from Screen Mirroring": "Đã ẩn khỏi Phản chiếu màn hình",
+    "Sound off": "Đã tắt tiếng",
+    "Sound on": "Đã bật tiếng",
+    "Nothing to capture yet": "Chưa có hình để chụp",
+    "Could not save the screenshot": "Không lưu được ảnh",
+    "Screenshot copied to the clipboard": "Đã chép ảnh vào clipboard",
+    "Recording - press Ctrl+R to stop": "Đang quay - nhấn Ctrl+R để dừng",
+    "Nothing was recorded": "Chưa quay được gì",
+    "Screenshot saved": "Đã lưu ảnh",
+    "Recording saved": "Đã lưu video",
+    "Click to open the folder": "Bấm để mở thư mục",
+    "Recording stopped": "Đã dừng quay",
+    "Recording failed: {}": "Quay bị lỗi: {}",
+    "File received": "Đã nhận tệp",
+    "Saved: {}": "Đã lưu: {}",
+    # what is wrong with the control
+    "iPhone control failed.": "Điều khiển iPhone bị lỗi.",
+    "Lost connection to WebDriverAgent. Enable control again.": "Mất kết nối với WebDriverAgent. Hãy bật lại điều khiển.",
+    "Unexpected error: {}": "Lỗi bất ngờ: {}",
+    "Apple's USB service (usbmuxd) is not running.": "Dịch vụ USB của Apple (usbmuxd) chưa chạy.",
+    'Install "Apple Devices" from the Microsoft Store (or iTunes), connect the iPhone with a cable and tap "Trust" on '
+    'the phone.':
+        'Hãy cài "Apple Devices" từ Microsoft Store (hoặc iTunes), cắm cáp iPhone rồi chạm "Tin cậy" trên điện thoại.',
+    'No iPhone found on USB. Connect it with a cable, unlock it and tap "Trust".':
+        'Không thấy iPhone qua USB. Hãy cắm cáp, mở khóa và chạm "Tin cậy".',
+    'The iPhone does not trust this PC yet. Unlock it, tap "Trust" and enter the passcode, then try again.':
+        'iPhone chưa tin cậy PC này. Hãy mở khóa, chạm "Tin cậy", nhập mật mã rồi thử lại.',
+    'The iPhone refused to trust this PC. Unplug it, plug it back in and tap "Trust".':
+        'iPhone đã từ chối tin cậy PC này. Hãy rút cáp, cắm lại rồi chạm "Tin cậy".',
+    "The iPhone is locked. Unlock it and try again.": "iPhone đang khóa. Hãy mở khóa rồi thử lại.",
+    "pymobiledevice3 is not installed. Run install.bat again.": "Thiếu pymobiledevice3. Hãy chạy lại install.bat.",
+    "Developer Mode is off.": "Chế độ nhà phát triển đang tắt.",
+    "Run:  {}": "Chạy:  {}",
+    "then on the iPhone: Settings > Privacy & Security > Developer Mode > On (the phone restarts).":
+        "rồi trên iPhone: Cài đặt > Quyền riêng tư & Bảo mật > Chế độ nhà phát triển > Bật (máy sẽ khởi động lại).",
+    "WebDriverAgent is not installed on the iPhone.": "iPhone chưa cài WebDriverAgent.",
+    'and install the resulting WebDriverAgentRunner.ipa with Sideloadly using your Apple ID (see README, section '
+    '"USB control").':
+        "rồi cài file WebDriverAgentRunner.ipa vừa tạo bằng Sideloadly với Apple ID của bạn (xem README).",
+    "The iPhone does not trust the developer of WebDriverAgent yet.": "iPhone chưa tin cậy nhà phát triển WebDriverAgent.",
+    'On the iPhone open Settings > General > VPN & Device Management, tap your Apple ID, tap "Trust", then try again.':
+        'Trên iPhone, mở Cài đặt > Cài đặt chung > Quản lý VPN & Thiết bị, chạm Apple ID của bạn, chạm "Tin cậy" rồi '
+        'thử lại.',
+    "The WebDriverAgent signature has expired (apps signed with a free Apple ID last 7 days).":
+        "Chữ ký WebDriverAgent đã hết hạn (ký bằng Apple ID miễn phí chỉ dùng được 7 ngày).",
+    "Install WebDriverAgentRunner.ipa again with Sideloadly.": "Hãy cài lại WebDriverAgentRunner.ipa bằng Sideloadly.",
+    "iOS 17.0-17.3 can only be controlled with administrator rights.":
+        "iOS 17.0-17.3 chỉ điều khiển được khi có quyền quản trị.",
+    'Update the iPhone to iOS 17.4 or later, or run "pymobiledevice3 remote tunneld" as administrator.':
+        'Hãy cập nhật iPhone lên iOS 17.4 trở lên, hoặc chạy "pymobiledevice3 remote tunneld" với quyền quản trị.',
+    'WebDriverAgent did not start. If the phone shows an "Untrusted Developer" message, trust it in Settings > General '
+    '> VPN & Device Management, then try again.':
+        'WebDriverAgent không khởi động. Nếu điện thoại báo "Nhà phát triển không đáng tin cậy", hãy tin cậy trong Cài '
+        'đặt > Cài đặt chung > Quản lý VPN & Thiết bị rồi thử lại.',
+    "The iPhone was not found over Wi-Fi. It must be on the same Wi-Fi network as this PC and awake (unlock it once). "
+    "A cable always works.":
+        "Không thấy iPhone qua Wi-Fi. iPhone phải cùng Wi-Fi với PC này và đang thức (mở khóa một lần). Dùng cáp thì "
+        "luôn được.",
+    "WebDriverAgent expires in about {} hours. Install WebDriverAgentRunner.ipa again with Sideloadly before then "
+    "(right-click > Set Up iPhone Control).":
+        "WebDriverAgent hết hạn sau khoảng {} giờ. Hãy cài lại WebDriverAgentRunner.ipa bằng Sideloadly trước lúc đó "
+        "(chuột phải > Cài đặt điều khiển iPhone).",
+    "Looking for the iPhone on USB...": "Đang tìm iPhone qua USB...",
+    "{} (iOS {}): checking Developer Mode...": "{} (iOS {}): đang kiểm tra Chế độ nhà phát triển...",
+    "Mounting the Developer Disk Image (downloaded the first time)...":
+        "Đang gắn Developer Disk Image (lần đầu phải tải về)...",
+    "Starting WebDriverAgent on the iPhone...": "Đang mở WebDriverAgent trên iPhone...",
+    "Waiting for WebDriverAgent to answer...": "Đang chờ WebDriverAgent trả lời...",
+    # instead of the picture
+    "iPhone is locked": "iPhone đang khóa",
+    "Unlock your iPhone to continue": "Mở khóa iPhone để tiếp tục",
+    "Starting...": "Đang khởi động...",
+    "Preparing the AirPlay receiver": "Đang chuẩn bị nhận AirPlay",
+    "Connecting...": "Đang kết nối...",
+    "{} is starting Screen Mirroring": "{} đang bắt đầu phản chiếu",
+    "Could not decrypt the video": "Không giải mã được hình",
+    "Stop Screen Mirroring and connect again. If it keeps happening, send the log (right-click > Open Log).":
+        "Hãy dừng Phản chiếu màn hình rồi kết nối lại. Nếu vẫn bị, hãy gửi nhật ký (chuột phải > Mở nhật ký).",
+    "Error": "Lỗi",
+    "Hidden": "Đang ẩn",
+    "This PC is not shown in Screen Mirroring. Right-click > Visible in Screen Mirroring to show it.":
+        "PC này đang ẩn khỏi Phản chiếu màn hình. Chuột phải > Hiện trong Phản chiếu màn hình để hiện lại.",
+    "Waiting for iPhone": "Đang chờ iPhone",
+    'On your iPhone open Control Center > Screen Mirroring and choose "{}"':
+        'Trên iPhone, mở Trung tâm điều khiển > Phản chiếu màn hình rồi chọn "{}"',
+    "PC: {}  -  iPhone and PC must be on the same Wi-Fi": "PC: {}  -  iPhone và PC phải cùng Wi-Fi",
+    # buttons
+    "iPhone control is on - click to turn it off (Ctrl+U)": "Đang điều khiển iPhone - bấm để tắt (Ctrl+U)",
+    "iPhone control is starting - click to cancel (Ctrl+U)": "Đang bật điều khiển - bấm để hủy (Ctrl+U)",
+    "iPhone control failed - click to try again (Ctrl+U)": "Điều khiển bị lỗi - bấm để thử lại (Ctrl+U)",
+    "Control iPhone (Ctrl+U)": "Điều khiển iPhone (Ctrl+U)",
+    "Back (Ctrl+B)": "Quay lại (Ctrl+B)",
+    "Home (Ctrl+H)": "Màn hình chính (Ctrl+H)",
+    "App Switcher (Ctrl+J)": "Chuyển ứng dụng (Ctrl+J)",
+    "Ask AI to do this on the iPhone": "Nhờ AI làm việc này trên iPhone",
+    "Stop": "Dừng",
+    "Always on top": "Luôn nổi trên cùng",
+    "Minimize": "Thu nhỏ",
+    "Close": "Đóng",
+    "Click to close": "Bấm để đóng",
+    # menu
+    "Control iPhone": "Điều khiển iPhone",
+    "Set Up iPhone Control...": "Cài đặt điều khiển iPhone...",
+    "Open App or Link...": "Mở ứng dụng hoặc link...",
+    "Home": "Màn hình chính",
+    "App Switcher": "Chuyển ứng dụng",
+    "Back": "Quay lại",
+    "Spotlight": "Tìm kiếm (Spotlight)",
+    "Notification Center": "Trung tâm thông báo",
+    "Control Center": "Trung tâm điều khiển",
+    "Lock Screen": "Khóa màn hình",
+    "Volume Up": "Tăng âm lượng",
+    "Volume Down": "Giảm âm lượng",
+    "Paste PC Clipboard": "Dán từ PC",
+    "Copy from iPhone": "Chép từ iPhone",
+    "Text on the Screen...": "Chữ trên màn hình...",
+    "Ask AI With": "Chọn AI",
+    "Claude Haiku (uses the least of your plan)": "Claude Haiku (tốn ít hạn mức nhất)",
+    "Claude Opus (uses the most)": "Claude Opus (tốn nhiều nhất)",
+    "New Conversation": "Cuộc trò chuyện mới",
+    "Saved AI Requests": "Yêu cầu AI đã lưu",
+    'Save "{}"': 'Lưu "{}"',
+    "Remove": "Xóa",
+    "Ask something first, then save it here": "Hãy hỏi AI trước, rồi lưu ở đây",
+    "Saved": "Đã lưu",
+    "The AI is still busy": "AI đang bận làm việc khác",
+    "Send Files to iPhone...": "Gửi tệp sang iPhone...",
+    "Get Files from iPhone...": "Lấy tệp từ iPhone...",
+    "Control iPhone from Another Device...": "Điều khiển iPhone từ thiết bị khác...",
+    "Control This PC from Another Device...": "Điều khiển PC này từ thiết bị khác...",
+    "Connect to My iPhone by Itself": "Tự kết nối với iPhone của tôi",
+    "Show iPhone Notifications on This PC": "Hiện thông báo iPhone trên PC này",
+    "Always on Top": "Luôn nổi trên cùng",
+    "Sound": "Âm thanh",
+    "Full Screen": "Toàn màn hình",
+    "Size": "Kích thước",
+    "Small": "Nhỏ",
+    "Medium": "Vừa",
+    "Large": "Lớn",
+    "Stream Quality": "Chất lượng hình",
+    "Show Stream Info": "Hiện thông số hình",
+    "Opacity": "Độ trong suốt",
+    "Keep PC Awake While Mirroring": "Không cho PC ngủ khi đang phản chiếu",
+    "Start with Windows": "Mở cùng Windows",
+    "Save Screenshot": "Lưu ảnh màn hình",
+    "Copy Screenshot": "Chép ảnh màn hình",
+    "Record Screen": "Quay màn hình",
+    "Rename PC...": "Đổi tên PC...",
+    "Visible in Screen Mirroring": "Hiện trong Phản chiếu màn hình",
+    "Allowed iPhones": "iPhone được phép",
+    "Only Allowed iPhones Can Connect": "Chỉ iPhone được phép mới kết nối được",
+    "Remove {} ({})": "Xóa {} ({})",
+    "Open Media Folder": "Mở thư mục ảnh và video",
+    "Open Log": "Mở nhật ký",
+    "Quit": "Thoát",
+    "Show Window": "Hiện cửa sổ",
+    "Hide Window": "Ẩn cửa sổ",
+    # dialogs
+    "New iPhone": "iPhone mới",
+    '"{}" wants to show its screen on this PC.': '"{}" muốn chiếu màn hình lên PC này.',
+    "Device ID: {}": "Mã thiết bị: {}",
+    "If you allow it, choose this PC again in Screen Mirroring on the iPhone.":
+        "Nếu cho phép, hãy chọn lại PC này trong Phản chiếu màn hình trên iPhone.",
+    "Allow": "Cho phép",
+    "Don't Allow": "Không cho phép",
+    "Cancel": "Hủy",
+    "iPhone control": "Điều khiển iPhone",
+    "Setup Guide": "Hướng dẫn cài đặt",
+    "PC Name": "Tên PC",
+    "Name of this PC in Screen Mirroring on the iPhone:": "Tên PC này trong Phản chiếu màn hình trên iPhone:",
+    "Send Files to the iPhone": "Gửi tệp sang iPhone",
+    "Files": "Tệp",
+    "Scan with the iPhone's camera to get the files, or to send some to this PC.":
+        "Quét bằng camera iPhone để nhận tệp, hoặc gửi tệp sang PC này.",
+    "Opened on the iPhone, there is nothing to scan (iOS keeps its camera black while PocketPane controls it).":
+        "Đã mở trên iPhone, không cần quét (iOS tắt camera khi PocketPane đang điều khiển).",
+    "Both have to be on the same Wi-Fi. Closing this window ends it.":
+        "Hai máy phải cùng Wi-Fi. Đóng cửa sổ này là kết thúc.",
+    "Open on the iPhone": "Mở trên iPhone",
+    "App name or web address": "Tên ứng dụng hoặc địa chỉ web",
+    "Open {}": "Mở {}",
+    "Loading the apps...": "Đang đọc danh sách ứng dụng...",
+    "The iPhone did not answer. Try again.": "iPhone không trả lời. Hãy thử lại.",
+    "Text on the iPhone's Screen": "Chữ trên màn hình iPhone",
+    "Reading...": "Đang đọc...",
+    "No text was found on this screen.": "Màn hình này không có chữ đọc được.",
+    "Copy All": "Chép hết",
+    "Read Again": "Đọc lại",
+    # Ask AI
+    "Ask AI...": "Nhờ AI...",
+    "Ask AI": "Nhờ AI",
+    "Thinking": "Đang nghĩ",
+    "Working": "Đang làm",
+    "Opening an app": "Đang mở ứng dụng",
+    "Opening a link": "Đang mở link",
+    "Typing": "Đang gõ",
+    "Looking": "Đang xem",
+    "Waiting": "Đang chờ",
+    "Scrolling": "Đang cuộn",
+    "Swiping": "Đang vuốt",
+    "Looking for the app": "Đang tìm ứng dụng",
+    "Tapping": "Đang chạm",
+    "Holding": "Đang nhấn giữ",
+    "Done.": "Xong.",
+    "Stopped.": "Đã dừng.",
+    "The AI could not finish this.": "AI chưa làm xong được việc này.",
+    "Stopped after {} steps. Try a smaller request.": "Đã dừng sau {} bước. Hãy thử yêu cầu nhỏ hơn.",
+    "The AI stopped unexpectedly. {}": "AI dừng đột ngột. {}",
+    "Your Claude plan is used up for now. Stopped, so that no extra usage is billed.":
+        "Gói Claude của bạn tạm hết hạn mức. Đã dừng để không bị tính thêm tiền.",
+    "Claude is set up to bill the paid API on this PC, so it was not used. Sign in with your Claude plan instead: "
+    "claude auth login":
+        "Claude trên PC này đang dùng API trả tiền nên không được chạy. Hãy đăng nhập bằng gói Claude: claude auth login",
+    "The settings of {} could not be read, so it was not started: {}":
+        "Không đọc được cài đặt của {} nên không khởi động: {}",
+    "{} is not signed in on this PC.": "{} chưa đăng nhập trên PC này.",
+    "Sign in with your {} account in the window that opens, then ask again.":
+        "Hãy đăng nhập tài khoản {} trong cửa sổ hiện ra, rồi hỏi lại.",
+    "Sign In": "Đăng nhập",
+    "{} needs {}, which is not installed on this PC.": "{} cần {}, PC này chưa cài.",
+    "Install it from {}, sign in with your {} account, then ask again. Or choose another AI: right-click, Ask AI With.":
+        "Hãy cài từ {}, đăng nhập tài khoản {} rồi hỏi lại. Hoặc chọn AI khác: chuột phải > Chọn AI.",
+    "Let {} see and operate your iPhone?": "Cho {} xem và thao tác iPhone của bạn?",
+    "While it works on a request, what is on the iPhone's screen is sent to {} under your own account and counts "
+    "towards your plan. {}It is told to ask before it sends, buys or deletes anything, but it can make mistakes: "
+    "watch it, and press the stop button if needed.":
+        "Khi AI đang làm, nội dung màn hình iPhone được gửi cho {} bằng tài khoản của bạn và tính vào gói của bạn. "
+        "{}AI được dặn phải hỏi trước khi gửi, mua hoặc xóa, nhưng vẫn có thể nhầm: hãy nhìn khi nó làm và bấm nút "
+        "dừng nếu cần.",
+    "Google may use it to improve its products, depending on your Antigravity settings. If you signed in to "
+    "Antigravity with a Google Cloud project (Pay As You Go), Google bills that project instead. ":
+        "Google có thể dùng nội dung này để cải thiện sản phẩm, tùy cài đặt Antigravity của bạn. Nếu bạn đăng nhập "
+        "Antigravity bằng dự án Google Cloud (Pay As You Go), Google tính tiền dự án đó. ",
+}
+LANGUAGES = (("English", "en"), ("Tiếng Việt", "vi"))
+PATTERNS = [(re.compile("(.*?)".join(map(re.escape, k.split("{}")))), v) for k, v in VI.items() if "{}" in k]
+current = "en"
+
+
+def use(code):
+    """en or vi; anything else: Vietnamese where Windows shows dates and numbers the Vietnamese way."""
+    global current
+    if code not in ("en", "vi"):
+        from PySide6.QtCore import QLocale
+
+        code = "vi" if QLocale.system().language() == QLocale.Language.Vietnamese else "en"
+    current = code
+
+
+def t(text):
+    if current != "vi" or not text:
+        return text
+    if text in VI:
+        return VI[text]
+    for mark in ("\n", "\t"):  # line by line; a menu entry and its keys
+        if mark in text:
+            return mark.join(map(t, text.split(mark)))
+    for pattern, vi in PATTERNS:
+        if m := pattern.fullmatch(text):
+            return vi.format(*m.groups())
+    return text

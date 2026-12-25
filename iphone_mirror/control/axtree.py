@@ -272,6 +272,7 @@ class AXTree:
         self._ready = asyncio.Event()
         self._next = 4
         self._reader: asyncio.Task | None = None
+        self.on_notice = lambda data: None  # what iOS says unasked, such as the text of a banner it shows
 
     @classmethod
     async def open(cls, rsd: Any) -> "AXTree":
@@ -297,12 +298,13 @@ class AXTree:
         await self._connection.sendall(message(3, 2, archive("clientNeedsAccessibility:"), (archive(True),)))
 
     async def close(self) -> None:
-        if self._reader is not None:
-            self._reader.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._reader
-        with contextlib.suppress(Exception):
-            await self._connection.close()
+        try:
+            if self._reader is not None:
+                self._reader.cancel()
+                await asyncio.gather(self._reader, return_exceptions=True)  # lets a cancel of the caller through
+        finally:
+            with contextlib.suppress(Exception):
+                await self._connection.close()
 
     async def _wait(self, coro: Any, timeout: float, what: str) -> Any:
         """``coro``'s result, unless the connection closes or time runs out."""
@@ -332,8 +334,12 @@ class AXTree:
             data = _first_argument(f.aux)
             inner = unarchive(data) if data else None
             answer = unarchive(inner) if isinstance(inner, bytes) else None
-            if isinstance(answer, dict) and not answer.get("notification"):  # else it was not asked for
+            if not isinstance(answer, dict):
+                continue
+            if not answer.get("notification"):
                 self._answers.put_nowait(answer)
+            elif isinstance(answer.get("resultData"), dict):
+                self.on_notice(answer["resultData"])
 
     def _request(self, kind: int, ref: tuple[int, int, bool] | None = None, params: dict[str, Any] | None = None) -> bytes:
         a = _Archive()

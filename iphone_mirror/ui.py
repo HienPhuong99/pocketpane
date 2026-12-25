@@ -9,6 +9,9 @@ swipe, double-click = double tap, wheel = scroll, typing = text. Ctrl+drag = two
 fingers on opposite sides of the middle: zoom, turn. On a PC with a touch screen
 the fingers themselves go to the iPhone (iOS 27+). The window is then moved by
 dragging the top bar or with Alt+drag anywhere.
+
+The rim around the phone belongs to its edges: a drag that starts there is a swipe
+from that edge. Below it lies the dock: Back, Home, App Switcher and Ask AI.
 """
 import contextlib
 import functools
@@ -20,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QBuffer, QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -53,10 +56,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import autostart
-from .config import APP_NAME
+from . import ai, autostart, lang
+from .config import APP_DIR, APP_NAME
 from .control import ERROR, OFF, READY, STARTING
 from .discovery import default_address
+from .lang import t
+from .launcher import OpenDialog, TextDialog
 from .remote.window import RemoteControl
 from .share import FileShare
 
@@ -64,6 +69,8 @@ log = logging.getLogger(__name__)
 
 SHADOW = 22  # px around the phone for the drop shadow
 BAR = 40  # px above the phone for the hover bar
+DOCK = 40  # px below the phone (and its shadow) for the buttons and Ask AI
+FRAME_H = BAR + 2 * SHADOW + DOCK  # what the window is higher than the phone
 DEFAULT_ASPECT = 1179 / 2556  # iPhone portrait
 
 # input mapping when iPhone control is on
@@ -80,11 +87,26 @@ HINT_S = 2.6  # how long a status hint stays in the top bar
 # scrolling send many small deltas, which are summed and applied at most every ZOOM_MS.
 ZOOM_PER_NOTCH = 1.06
 ZOOM_MS = 30
+ASK = "Ask AI..."
 RESCALE_MS = 80  # after the last size change, the shown frame is scaled again from the original
 
 # Windows virtual-key codes: shortcuts must also work with non-Latin keyboard layouts
 VK_H, VK_I, VK_J, VK_M, VK_R, VK_S, VK_U = 0x48, 0x49, 0x4A, 0x4D, 0x52, 0x53, 0x55
 VK_B, VK_K, VK_L, VK_N, VK_V = 0x42, 0x4B, 0x4C, 0x4E, 0x56
+VK_A, VK_C, VK_X, VK_Z = 0x41, 0x43, 0x58, 0x5A
+VK_O, VK_T = 0x4F, 0x54
+# keys that go to the iPhone as keys (live only). HID usages; what Ctrl does on Windows is Cmd or Option there
+HID_SHIFT, HID_OPTION, HID_CMD = 0xE1, 0xE2, 0xE3
+HID_KEYS = {
+    Qt.Key_Left: (0x50,), Qt.Key_Right: (0x4F,), Qt.Key_Up: (0x52,), Qt.Key_Down: (0x51,), Qt.Key_Delete: (0x4C,),
+    Qt.Key_Home: (HID_CMD, 0x50), Qt.Key_End: (HID_CMD, 0x4F), Qt.Key_Tab: (0x2B,), Qt.Key_Backtab: (0x2B,),
+    Qt.Key_Escape: (0x29,),
+}
+HID_CTRL_KEYS = {
+    Qt.Key_Left: (HID_OPTION, 0x50), Qt.Key_Right: (HID_OPTION, 0x4F), Qt.Key_Backspace: (HID_OPTION, 0x2A),
+    Qt.Key_A: (HID_CMD, 0x04), Qt.Key_X: (HID_CMD, 0x1B), Qt.Key_Z: (HID_CMD, 0x1D),
+}
+HID_CTRL_VKS = {VK_A: Qt.Key_A, VK_X: Qt.Key_X, VK_Z: Qt.Key_Z}
 PASTE_MAX = 2000  # characters typed by one Ctrl+V (WDA types ~60/s: about half a minute)
 VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT = 0xBB, 0xBD, 0x6B, 0x6D
 
@@ -106,6 +128,14 @@ def keep_awake(on: bool) -> bool:
         return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
     except (AttributeError, OSError):  # not Windows
         return False
+
+
+def translate(menu):
+    for a in menu.actions():
+        if not a.data():  # else it is the user's own text
+            a.setText(t(a.text()))
+        if a.menu() is not None:
+            translate(a.menu())
 
 
 class Bridge(QObject):
@@ -216,7 +246,9 @@ def qr_image(text) -> QImage:
 
 
 class PhoneWindow(QWidget):
+    phone_notice = Signal(str, str)  # (app, text) of a notification on the iPhone, from the connection's thread
     notice = Signal(str, str)  # (title, text) from worker threads, shown as a notification
+    copied = Signal(str)  # text copied on the iPhone, from the control thread
     def __init__(self, settings, receiver_ref, controller=None):
         super().__init__()
         # on the PC's touch screen: Qt's id -> (number on the iPhone, x, y), fractions. First: event() is called early
@@ -285,8 +317,37 @@ class PhoneWindow(QWidget):
         self._rescale_timer = QTimer(self, singleShot=True, interval=RESCALE_MS, timeout=self._rescale)
         self._rec_timer = QTimer(self, interval=500, timeout=self._rec_tick)  # REC clock in the top bar
         self._saved_folder = None  # opened when the "saved" notification is clicked
+        self._clicked = self._open_saved_folder  # what a click on a notification does; Windows does not say on which
+        self._folder_told = -99.0  # when the last one about a file came
         self._setup_win = None  # SetupWindow, created on first use
+        self._asked, self._asked_at = [], 0  # requests to the AI since the start; the one shown with Up and Down
+        self._draft = ""  # what was being written before Up
+        lang.use(settings.get("language"))
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.copied.connect(self._copied)
+        self.ai = ai.Assistant(APP_DIR / "ai", self)
+        self.ai.step.connect(self._ai_step)
+        self.ai.done.connect(self._ai_done)
+        self._chat = QLineEdit(self)
+        self._chat.setFocusPolicy(Qt.ClickFocus)  # the keyboard is the iPhone's until it is clicked
+        self._chat.setMaxLength(2000)
+        self._chat.setStyleSheet("QLineEdit { background: transparent; border: none; color: #f2f2f7; "
+                                 "placeholder-text-color: rgba(235, 235, 245, 150); }")
+        self._chat.setPlaceholderText(t(ASK))
+        self._chat.setFont(font(9))
+        self._chat.returnPressed.connect(self._ask_ai)
+        self._chat.installEventFilter(self)
+        self._chat.hide()
+        self._answer = QLabel(self)
+        self._answer.setTextFormat(Qt.PlainText)
+        self._answer.setWordWrap(True)
+        self._answer.setFont(font(9))
+        self._answer.setStyleSheet("background: rgba(30, 30, 34, 238); color: #f2f2f7; border-radius: 12px; padding: 10px;")
+        self._answer.setToolTip(t("Click to close"))
+        self._answer.mousePressEvent = lambda _: self._answer.hide()
+        self._answer.hide()
         self.notice.connect(self._show_message)
+        self.phone_notice.connect(self._show_phone_notice)
         self._qr_box = None  # the window with a QR code
         self.remote = RemoteControl(self, self._remote_phone, lambda: self.rx.decoder, default_address, qr_image,
                                     self.notice.emit, lambda url: self.ctrl.open_url(url))
@@ -294,13 +355,17 @@ class PhoneWindow(QWidget):
 
         screen = QApplication.primaryScreen().availableGeometry()
         ph = int(settings.get("phone_height") or 0) or int(screen.height() * 0.72)
-        self.phone_h = max(320, min(ph, screen.height() - BAR - 2 * SHADOW))
+        self.phone_h = max(320, min(ph, screen.height() - FRAME_H))
         self._relayout(keep_center=False)
         x, y = settings.get("x"), settings.get("y")
         if x is not None and y is not None:
             c = QPoint(int(x) + self.width() // 2, int(y) + self.height() // 2)
-            if QApplication.screenAt(c) is None:  # saved position is off-screen now
+            at = QApplication.screenAt(c)
+            if at is None:  # saved position is off-screen now
                 x = y = None
+            else:  # the buttons at the bottom must not start behind the taskbar
+                area = at.availableGeometry()
+                y = max(area.top(), min(int(y), area.bottom() + 1 - self.height()))
         if x is None or y is None:
             x = screen.right() - self.width() - 40
             y = screen.top() + (screen.height() - self.height()) // 2
@@ -350,16 +415,18 @@ class PhoneWindow(QWidget):
     def _relayout(self, keep_center=True):
         if self.fullscreen:  # the window covers the screen; only the phone area changes
             self._update_target()
+            self._place_chat()
             self.update()
             return
         w, h = self.phone_size()
         center = self.geometry().center()
-        self.setFixedSize(w + 2 * SHADOW, h + 2 * SHADOW + BAR)
+        self.setFixedSize(w + 2 * SHADOW, h + FRAME_H)
         if keep_center:
             g = self.geometry()
             g.moveCenter(center)
             self.move(g.topLeft())
         self._update_target()
+        self._place_chat()
         self.update()
 
     def _target(self) -> tuple:
@@ -440,17 +507,20 @@ class PhoneWindow(QWidget):
             self.setMaximumSize(16777215, 16777215)  # QWIDGETSIZE_MAX: undo setFixedSize
             self.showFullScreen()
             self.hover = False  # shown again when the mouse goes to the top
-            self._hint("Full screen - press F11 or Esc to leave")
+            self._hint("Full screen - Esc stops the AI, F11 leaves" if self.ai.busy else
+                       "Full screen - press F11 or Esc to leave")
         self._update_target()
+        self._place_chat()
         self.update()
 
     def resizeEvent(self, e):
         if self.fullscreen:
             self._update_target()
+            self._place_chat()
 
     def _toggle_size(self):
         screen = (self.screen() or QApplication.primaryScreen()).availableGeometry()
-        target = int((screen.height() - BAR - 2 * SHADOW) * (0.97 if self.aspect <= 1 else 0.55))
+        target = int((screen.height() - FRAME_H) * (0.97 if self.aspect <= 1 else 0.55))
         if abs(self.phone_h - target) < 20:
             target = int(screen.height() * 0.6)
         self.set_phone_height(target)
@@ -564,6 +634,9 @@ class PhoneWindow(QWidget):
         # input methods (e.g. Microsoft Vietnamese Telex, Chinese/Japanese IMEs) deliver their
         # composed text through inputMethodEvent, and only to widgets that accept it
         self.setAttribute(Qt.WA_InputMethodEnabled, state == READY)
+        if state in (OFF, ERROR) and self.ai.busy:
+            self.ai.stop()  # it has a connection of its own and would go on
+        self._place_chat()
         if state != READY:
             self._drop_tap()
             self._cancel_gesture()
@@ -572,6 +645,7 @@ class PhoneWindow(QWidget):
         if new_error:
             self._error_serial = serial
             self._show_control_error(self.control_message or "iPhone control failed.")
+        self._listen_for_notices()
         if became_ready and not self._live():
             threading.Thread(target=self._check_expiry, name="wda-expiry", daemon=True).start()
         if changed or new_error:
@@ -605,13 +679,13 @@ class PhoneWindow(QWidget):
         answer could run into a timeout on the iPhone, so the user allows it and connects again."""
         if not device_id or device_id in self._refused or self._ask_box is not None:
             return
-        box = QMessageBox(QMessageBox.Question, "New iPhone", "", QMessageBox.NoButton, self)
+        box = QMessageBox(QMessageBox.Question, t("New iPhone"), "", QMessageBox.NoButton, self)
         box.setTextFormat(Qt.PlainText)  # the name comes from the network
-        box.setText(f'"{name}" wants to show its screen on this PC.')
-        box.setInformativeText(f"Device ID: {device_id}\n\nIf you allow it, choose this PC again in "
-                               "Screen Mirroring on the iPhone.")
-        box.addButton("Allow", QMessageBox.AcceptRole)
-        no = box.addButton("Don't Allow", QMessageBox.RejectRole)
+        box.setText(t(f'"{name}" wants to show its screen on this PC.'))
+        box.setInformativeText(t(f"Device ID: {device_id}\n\nIf you allow it, choose this PC again in "
+                                 "Screen Mirroring on the iPhone."))
+        box.addButton(t("Allow"), QMessageBox.AcceptRole)
+        no = box.addButton(t("Don't Allow"), QMessageBox.RejectRole)
         box.setDefaultButton(no)
         box.setEscapeButton(no)
         box.setWindowModality(Qt.NonModal)
@@ -660,11 +734,11 @@ class PhoneWindow(QWidget):
                 self._error_box.close()
             except RuntimeError:  # already deleted
                 pass
-        box = QMessageBox(QMessageBox.Warning, "iPhone control", message, QMessageBox.Ok, self)
+        box = QMessageBox(QMessageBox.Warning, t("iPhone control"), t(message), QMessageBox.Ok, self)
         box.setWindowModality(Qt.NonModal)
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        guide = box.addButton("Setup Guide", QMessageBox.HelpRole)
+        guide = box.addButton(t("Setup Guide"), QMessageBox.HelpRole)
         guide.clicked.connect(self.open_setup)
         box.show()
         self._error_box = box
@@ -734,6 +808,8 @@ class PhoneWindow(QWidget):
         for pos, _, bezel in chrome:
             p.drawPixmap(pos, bezel)
 
+        if e.region().intersects(self._dock_rect().adjusted(0, -SHADOW, 0, 0).toAlignedRect()):
+            self._paint_dock(p)
         if self.hover:
             # a new frame repaints only the phone screen; the bar above it is still on screen
             if e.region().intersects(self._bar_rect().toAlignedRect()):
@@ -765,6 +841,8 @@ class PhoneWindow(QWidget):
         left, top, right, bottom = 0, 0, dev(self.width()), dev(self.height())
         if self.fullscreen:  # no shadow: only the bezel, which hugs the phone screen
             left, top, right, bottom = max(left, x0 - 2), max(top, y0 - 2), min(right, x1 + 2), min(bottom, y1 + 2)
+        else:
+            bottom = min(bottom, y1 + dev(SHADOW))  # the dock has no shadow
         c = math.ceil(r * dpr) + 2  # height of a rounded corner
         edge = math.ceil(2 * dpr)  # how far the bezel reaches into the picture
         boxes = (
@@ -857,7 +935,7 @@ class PhoneWindow(QWidget):
             p.drawText(
                 QRectF(rect.x(), rect.bottom() - rect.width() * 0.16, rect.width(), 20),
                 Qt.AlignHCenter,
-                "PC: " + ", ".join(addrs) + "  -  iPhone and PC must be on the same Wi-Fi",
+                t("PC: " + ", ".join(addrs) + "  -  iPhone and PC must be on the same Wi-Fi"),
             )
 
     def _stats_lines(self) -> list:
@@ -915,6 +993,7 @@ class PhoneWindow(QWidget):
         p.drawPath(tri)
 
     def _center_text(self, p, rect, title, sub):
+        title, sub = t(title), t(sub)
         w = rect.width()
         p.setFont(font(max(11, int(w * 0.055)), True))
         p.setPen(QColor(255, 255, 255, 240))
@@ -991,10 +1070,202 @@ class PhoneWindow(QWidget):
         return {n: QRectF(right - (len(names) - i) * s, y, s, s) for i, n in enumerate(names)}
 
     def _button_at(self, pos):
-        for name, r in self._buttons().items():
+        for name, r in {**(self._buttons() if self.hover else {}), **self._dock_buttons()}.items():
             if r.contains(pos):
                 return name
         return None
+
+    # dock: [back  home  apps | Ask AI............ send]
+    def _dock_on(self):
+        return (self._control_ready() or self.ai.busy) and not self.fullscreen
+
+    def _dock_rect(self) -> QRectF:
+        rect = self.phone_rect()
+        return QRectF(rect.x() + 6, rect.bottom() + SHADOW, rect.width() - 12, DOCK - 6)
+
+    def _dock_buttons(self):
+        if not self._dock_on():
+            return {}
+        b = self._dock_rect()
+        s = min(b.height(), b.width() / 5)
+        y = b.center().y() - s / 2
+        names = ("back", "home2", "apps")
+        if b.width() < 250 and (self._writing() or self.ai.busy):
+            names = ()  # the line needs the room
+        at = {n: QRectF(b.x() + 4 + i * s, y, s, s) for i, n in enumerate(names)}
+        return {**at, "ai": QRectF(b.right() - s - 2, y, s, s)}
+
+    def _writing(self):
+        """The keyboard is the Ask AI line's."""
+        return self.focusWidget() is self._chat
+
+    def _place_chat(self):
+        """Put the line and the answer of Ask AI where the window has room for them now."""
+        self._place_answer()
+        at = self._dock_buttons()
+        self._chat.setVisible(bool(at))
+        if not at:
+            if self._writing():
+                self.setFocus()
+            return
+        left = at["apps"].right() + 8 if "apps" in at else self._dock_rect().x() + 12
+        self._chat.setGeometry(QRectF(left, at["ai"].y(), max(0, at["ai"].x() - left), at["ai"].height()).toRect())
+        self.update()
+
+    def _place_answer(self):
+        rect = self.phone_rect().adjusted(10, 0, -10, -12)
+        w = int(rect.width())
+        h = int(min(self._answer.heightForWidth(w), rect.height() * 0.6))
+        self._answer.setGeometry(int(rect.x()), int(rect.bottom()) - h, w, h)
+
+    def _paint_dock(self, p):
+        at = self._dock_buttons()
+        if not at:
+            return
+        b = self._dock_rect()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(30, 30, 34, 225))
+        p.drawRoundedRect(b, b.height() / 2, b.height() / 2)
+        line = QRectF(self._chat.geometry()).adjusted(-6, 4, at["ai"].width() - 2, -4)
+        p.setBrush(QColor(255, 255, 255, 22))
+        p.drawRoundedRect(line, line.height() / 2, line.height() / 2)
+        if self._hover_btn in at:
+            r = at[self._hover_btn]
+            p.setBrush(QColor(255, 255, 255, 34))
+            p.drawEllipse(r.center(), r.width() * 0.42, r.width() * 0.42)
+        k = at["ai"].width() / 34
+        p.setPen(QPen(QColor(255, 255, 255, 220), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(Qt.NoBrush)
+        if "back" in at:
+            c = at["back"].center()
+            p.drawPolygon([c + QPointF(x * k, y * k) for x, y in ((-5.5, 0), (3.5, -5.5), (3.5, 5.5))])
+            p.drawEllipse(at["home2"].center(), 5.6 * k, 5.6 * k)
+            c = at["apps"].center()
+            p.drawRoundedRect(QRectF(c.x() - 5 * k, c.y() - 5 * k, 10 * k, 10 * k), 2 * k, 2 * k)
+        c = at["ai"].center()
+        if self.ai.busy:  # stop
+            p.setBrush(QColor(255, 255, 255, 220))
+            p.drawRoundedRect(QRectF(c.x() - 4 * k, c.y() - 4 * k, 8 * k, 8 * k), 1.5 * k, 1.5 * k)
+        else:  # send
+            p.drawPolyline([c + QPointF(x * k, y * k) for x, y in ((-4.5, -0.5), (0, -5), (4.5, -0.5))])
+            p.drawLine(c + QPointF(0, -5 * k), c + QPointF(0, 5.5 * k))
+        # the handle of the bottom edge
+        rect = self.phone_rect()
+        lit = self._hover_btn == "edge"
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(255, 255, 255, 235 if lit else 130))
+        w, h = rect.width() * (0.42 if lit else 0.36), 5
+        p.drawRoundedRect(QRectF(rect.center().x() - w / 2, rect.bottom() + SHADOW / 2 - h / 2 - 1, w, h), h / 2, h / 2)
+
+    def _edge_at(self, pos):
+        """The edge of the iPhone whose rim, just outside the picture, is at pos."""
+        rect = self.phone_rect()
+        if rect.contains(pos) or not rect.adjusted(-SHADOW, -SHADOW, SHADOW, SHADOW).contains(pos):
+            return None
+        if pos.y() >= rect.bottom():
+            return "bottom"
+        if pos.y() < rect.top():
+            return None if not self.fullscreen and pos.y() <= self._bar_rect().bottom() else "top"
+        return "side"
+
+    # ---- Ask AI
+    def _ask_ai(self):
+        text = self._chat.text().strip()
+        if not text or self.ai.busy:
+            self._chat.setFocus()
+            return
+        model = self.settings.get("ai_model") or "haiku"
+        who = ai.maker(model)
+        if who.find() is None:
+            self._ai_help(f"{who.name} needs {who.program}, which is not installed on this PC.\n\nInstall it from "
+                          f"{who.get}, sign in with your {who.company} account, then ask again. Or choose another AI: "
+                          "right-click, Ask AI With.")
+            return
+        if not self.settings.get(who.allowed):
+            box = QMessageBox(QMessageBox.Question, t("Ask AI"), t(f"Let {who.name} see and operate your iPhone?"),
+                              parent=self)
+            box.setInformativeText(t(
+                f"While it works on a request, what is on the iPhone's screen is sent to {who.company} under your own "
+                f"account and counts towards your plan. {t(who.note)}It is told to ask before it sends, buys or deletes "
+                "anything, but it can make mistakes: watch it, and press the stop button if needed."))
+            allow = box.addButton(t("Allow"), QMessageBox.AcceptRole)
+            box.addButton(t("Cancel"), QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is not allow:
+                return
+            self.settings[who.allowed] = True
+            self.settings.save()
+        self._asked = [a for a in self._asked if a != text][-29:] + [text]
+        self._asked_at = len(self._asked)
+        self._chat.clear()
+        self._answer.hide()
+        self.ai.ask(text, model)
+
+    def _ai_step(self, text):
+        self._chat.setPlaceholderText(t(text) + "...")
+        self._chat.setReadOnly(True)
+        self._place_chat()
+
+    def _ai_done(self, text, ok):
+        self._chat.setPlaceholderText(t(ASK))
+        self._chat.setReadOnly(False)
+        self._place_chat()
+        who = next((w for w in (ai.CLAUDE, ai.GOOGLE) if text == ai.signed_out(w)), None)
+        if who:
+            self._ai_help(f"{text}\n\nSign in with your {who.company} account in the window that opens, then ask again.", who)
+            return
+        self._answer.setText(text if ok and text != "Done." else t(text))  # an answer is in the user's language
+        self._place_answer()
+        self._answer.show()
+        self._answer.raise_()
+
+    def _ai_help(self, text, sign_in=None):
+        box = QMessageBox(QMessageBox.Information, t("Ask AI"), t(text), QMessageBox.Close, self)
+        box.setTextFormat(Qt.PlainText)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        if sign_in:
+            box.addButton(t("Sign In"), QMessageBox.AcceptRole).clicked.connect(lambda: ai.sign_in(sign_in))
+        box.open()
+
+    def _ask_saved(self, text):
+        if self.ai.busy:
+            self._hint("The AI is still busy")
+        elif not self._control_ready():  # the AI has a connection of its own: off has to mean off
+            self._phone("")  # says why not
+        else:
+            self._chat.setText(text)
+            self._ask_ai()
+            if self.fullscreen and self.ai.busy:  # there is no stop button
+                self._hint("Full screen - Esc stops the AI, F11 leaves")
+
+    def _set_saved(self, requests):
+        self.settings["ai_saved"] = requests
+        self.settings.save()
+
+    def _saved_menu(self, parent):
+        menu, saved = parent.addMenu("Saved AI Requests"), list(self.settings.get("ai_saved") or ())
+
+        def add(to, text, form, do):
+            short = text if len(text) < 60 else text[:57] + "..."
+            to.addAction(t(form).format(short.replace("&", "&&").replace("\t", " ")), do).setData(True)
+
+        for text in saved:
+            add(menu, text, "{}", lambda text=text: self._ask_saved(text))
+        menu.addSeparator()
+        last = self._asked[-1] if self._asked else None
+        if last and last not in saved:
+            add(menu, last, 'Save "{}"', lambda: (self._set_saved(saved + [last]), self._hint("Saved")))
+        elif not saved:
+            menu.addAction("Ask something first, then save it here").setEnabled(False)
+        if saved:
+            remove = menu.addMenu("Remove")
+            for text in saved:
+                add(remove, text, "{}", lambda text=text: self._set_saved([s for s in saved if s != text]))
+        return menu
+
+    def _set_ai_model(self, model):
+        self.settings["ai_model"] = model
+        self.settings.save()
 
     def _control_status(self) -> str:
         st = self.control_state
@@ -1005,7 +1276,7 @@ class PhoneWindow(QWidget):
         if st == READY:
             return "Control on"
         first = self.control_message.splitlines()[0] if self.control_message else ""
-        return f"Control error: {first}" if first else "Control error"
+        return f"Control error: {t(first)}" if first else "Control error"
 
     def _bar_labels(self) -> list:
         """Top bar label, most detailed first; the painter uses the first one that fits."""
@@ -1013,7 +1284,7 @@ class PhoneWindow(QWidget):
             return [self._hint_text]
         name = self.client or "iPhone"
         fps = f"{self.fps:.0f} fps" if self.state == "mirroring" and self.fps else ""
-        status = self._control_status()
+        status = t(self._control_status())
         rec = self._rec_label()
         sep = "  ·  "
         labels = [sep.join(x for x in (rec, name, fps, status) if x)]
@@ -1128,7 +1399,7 @@ class PhoneWindow(QWidget):
         self.update()
 
     def _hint(self, text):
-        self._hint_text = text
+        self._hint_text = t(text)
         self._hint_until = time.monotonic() + HINT_S
         self._flash_bar()
         QTimer.singleShot(int(HINT_S * 1000) + 50, self.update)
@@ -1156,14 +1427,20 @@ class PhoneWindow(QWidget):
 
     # ------------------------------------------------------------ files and other devices (QR codes)
     def dragEnterEvent(self, e):
-        if any(u.isLocalFile() for u in e.mimeData().urls()):
+        if any(u.isLocalFile() or u.scheme() in ("http", "https") for u in e.mimeData().urls()):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.send_files([u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()])
+        urls = e.mimeData().urls()
+        files = [u.toLocalFile() for u in urls if u.isLocalFile()]
+        links = [u.toString(QUrl.FullyEncoded) for u in urls if u.scheme() in ("http", "https")]
+        if files:
+            self.send_files(files)
+        elif links and self._needs_live():  # from the PC's browser
+            self._phone("open_url", links[0])
 
     def choose_files(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Send Files to the iPhone")
+        paths, _ = QFileDialog.getOpenFileNames(self, t("Send Files to the iPhone"))
         if paths:
             self.send_files(paths)
 
@@ -1193,9 +1470,9 @@ class PhoneWindow(QWidget):
             old.finished.disconnect()
             old.close()
         box = QDialog(self)
-        box.setWindowTitle(title)
+        box.setWindowTitle(t(title))
         box.setAttribute(Qt.WA_DeleteOnClose)
-        code, link, note = QLabel(), QLineEdit(url, readOnly=True), QLabel(text, wordWrap=True)
+        code, link, note = QLabel(), QLineEdit(url, readOnly=True), QLabel(t(text), wordWrap=True)
         code.setPixmap(QPixmap.fromImage(qr_image(url)))
         code.setAlignment(Qt.AlignCenter)
         code.setAccessibleName("QR code of the address below")
@@ -1214,11 +1491,26 @@ class PhoneWindow(QWidget):
     def _file_received(self, path):
         """Called on a thread of the file page."""
         self._saved_folder = path.parent
-        self.notice.emit("File received", path.name)
+        self.notice.emit("File received", f"Saved: {path.name}")
 
     def _toggle_auto_connect(self):
         self.settings["auto_connect"] = not self.settings.get("auto_connect", True)
         self.settings.save()
+
+    def _toggle_notifications(self):
+        self.settings["notifications"] = not self.settings.get("notifications", True)
+        self.settings.save()
+        self._listen_for_notices()
+
+    def _listen_for_notices(self):
+        if self._live() and (iphone := self.ctrl.wda) is not None:
+            iphone.notices = self.phone_notice.emit if self.settings.get("notifications", True) else None
+
+    def _show_phone_notice(self, app, text):
+        if self._tray and self.settings.get("notifications", True):
+            if time.monotonic() - self._folder_told > 6:  # else that one may still be on the screen
+                self._clicked = self._show_front
+            self._tray.showMessage(app, text, app_icon(), 6000)
 
     # ------------------------------------------------------------ iPhone control
     def _control_ready(self):
@@ -1254,9 +1546,63 @@ class PhoneWindow(QWidget):
         self._flush_tap()
         getattr(self.ctrl, method)(*args)
 
+    def _keys(self, held, repeat):
+        self._commit_composition()
+        self._flush_tap()
+        self.ctrl.keys(held, repeat)
+
+    def _copy(self):
+        """Copy on the iPhone, and bring what it has on its clipboard to the PC's."""
+        if self._control_ready() and not self._live():
+            self._hint("Copying needs iOS 27 or later")
+            return
+        self._phone("copy", self.copied.emit)
+
+    def _copied(self, text):
+        if text:
+            QApplication.clipboard().setText(text)
+            self._hint("Copied to the PC: " + " ".join(text.split())[:40])
+        else:
+            self._hint("No text was copied on the iPhone")
+
+    def _needs_live(self):
+        if self._live():
+            return True
+        if self._control_ready():
+            self._hint("This needs iOS 27 or later")
+        else:
+            self._phone("")  # says why not
+        return False
+
+    def open_app(self):
+        """Type a few letters of an app's name, or a web address: it opens on the iPhone."""
+        if self._needs_live():
+            OpenDialog(self, lambda got: self._phone("ask", "apps", got), self._open_on_iphone,
+                       self.settings.get("recent_apps") or ()).show()
+
+    def _open_on_iphone(self, kind, what):
+        self._phone(kind, what)
+        if kind == "launch":
+            recent = [b for b in self.settings.get("recent_apps") or () if b != what]
+            self.settings["recent_apps"] = [what, *recent][:8]
+            self.settings.save()
+
+    def screen_text(self):
+        """The text on the iPhone's screen, to copy: also where an app does not let it be selected."""
+        if self._needs_live():
+            TextDialog(self, lambda got: self._phone("ask", "elements", got)).show()
+
     def _paste(self):
-        """Type the PC clipboard's text into the focused field on the iPhone."""
+        """Type the PC clipboard's text into the focused field on the iPhone. A picture is pasted (live only)."""
         text = QApplication.clipboard().text()
+        image = QApplication.clipboard().image()
+        if not text and not image.isNull() and (self._live() or not self._control_ready()):
+            data = QBuffer()
+            data.open(QBuffer.WriteOnly)
+            image.save(data, "PNG")
+            self._flush_type()
+            self._phone("paste_image", bytes(data.data()))
+            return
         if not text:
             self._hint("The clipboard has no text")
             return
@@ -1276,6 +1622,8 @@ class PhoneWindow(QWidget):
             self.ctrl.touch(x, y, phase)
 
     def _gesture_begin(self, pos, double=False, pinch=False):
+        edge = self._edge_at(pos)
+        self.setFocus()  # typing goes to the iPhone again
         self._g = {
             "pos0": QPointF(pos),
             "pos": QPointF(pos),
@@ -1283,9 +1631,12 @@ class PhoneWindow(QWidget):
             "moved": False,
             "done": False,
             "double": double,  # second press of a double-click whose first click is still held back
-            "pinch": pinch,
+            "pinch": pinch and not edge,
+            "edge": edge,
         }
-        if self._live():
+        if edge:
+            pass  # the finger comes down once it moves: a click beside the picture is no tap
+        elif self._live():
             self._g["live"] = True
             self._send_finger(pos, "down")
         elif not pinch:
@@ -1356,6 +1707,10 @@ class PhoneWindow(QWidget):
             b = to_fraction(rect, pos)
             self.ctrl.swipe(a[0], a[1], b[0], b[1], swipe_seconds(held))
             self._add_effect("swipe", a, b)
+        elif g["edge"]:
+            self._flush_tap()
+            if g["edge"] == "bottom":
+                self.ctrl.home()
         elif held >= LONG_PRESS_S:  # the timer did not get to run (busy event loop)
             self._flush_tap()
             self.ctrl.long_press(*a)
@@ -1382,8 +1737,9 @@ class PhoneWindow(QWidget):
         if e.type() == QEvent.TouchBegin:
             pos = e.points()[0].position()
             if not (self._live() and self._gestures_on() and rect.contains(pos)) or (
-                    self.hover and self._button_at(pos)):
+                    self._button_at(pos) or self.childAt(pos.toPoint())):
                 return False
+            self.setFocus()
             self._commit_composition()
             self._cancel_gesture()  # also fingers whose end never came
         points, phase = [], "move"
@@ -1438,7 +1794,7 @@ class PhoneWindow(QWidget):
     def _update_cursor(self, pos):
         touch = (
             self._gestures_on()
-            and self.phone_rect().contains(pos)
+            and (self.phone_rect().contains(pos) or self._edge_at(pos))
             and not (QApplication.keyboardModifiers() & Qt.AltModifier)
         )
         want = Qt.PointingHandCursor if touch else Qt.ArrowCursor
@@ -1468,9 +1824,9 @@ class PhoneWindow(QWidget):
         if self._fingers and e.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
             return True  # the mouse would be one more finger with the number of the first
         if e.type() == QEvent.ToolTip:
-            name = self._button_at(QPointF(e.pos())) if self.hover else None
+            name = self._button_at(QPointF(e.pos()))
             if name:
-                QToolTip.showText(e.globalPos(), self._button_tip(name), self)
+                QToolTip.showText(e.globalPos(), t(self._button_tip(name)), self)
             else:
                 QToolTip.hideText()
                 e.ignore()
@@ -1484,7 +1840,8 @@ class PhoneWindow(QWidget):
                 STARTING: "iPhone control is starting - click to cancel (Ctrl+U)",
                 ERROR: "iPhone control failed - click to try again (Ctrl+U)",
             }.get(self.control_state, "Control iPhone (Ctrl+U)")
-        return {"home": "Home (Ctrl+H)", "pin": "Always on top", "min": "Minimize", "close": "Close"}[name]
+        return {"back": "Back (Ctrl+B)", "home2": "Home (Ctrl+H)", "apps": "App Switcher (Ctrl+J)",
+                "ai": "Stop" if self.ai.busy else "Ask AI to do this on the iPhone", "home": "Home (Ctrl+H)", "pin": "Always on top", "min": "Minimize", "close": "Close"}[name]
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MiddleButton:
@@ -1496,13 +1853,12 @@ class PhoneWindow(QWidget):
         if e.button() != Qt.LeftButton:
             return
         pos = e.position()
-        if self.hover:
-            name = self._button_at(pos)
-            if name:
-                self._button(name)
-                return
+        name = self._button_at(pos)
+        if name:
+            self._button(name)
+            return
         alt = bool(e.modifiers() & Qt.AltModifier)
-        if self._gestures_on() and not alt and self.phone_rect().contains(pos):
+        if self._gestures_on() and not alt and (self.phone_rect().contains(pos) or self._edge_at(pos)):
             self._commit_composition()
             self._gesture_begin(pos, pinch=bool(e.modifiers() & Qt.ControlModifier))
             return
@@ -1514,13 +1870,16 @@ class PhoneWindow(QWidget):
         g = self._g
         if g is not None:
             g["pos"] = QPointF(pos)
-            if "live" in g:
-                self._send_finger(pos, "move")
             if not g["moved"] and not g["done"]:
                 d = pos - g["pos0"]
                 if math.hypot(d.x(), d.y()) > TAP_SLOP:
                     g["moved"] = True
                     self._long_timer.stop()
+                    if g["edge"] and self._live():
+                        g["live"] = True
+                        self._send_finger(g["pos0"], "down")
+            if "live" in g:
+                self._send_finger(pos, "move")
             self.update()
             return
         if self.drag_offset is not None and e.buttons() & Qt.LeftButton:
@@ -1534,7 +1893,9 @@ class PhoneWindow(QWidget):
                 self.hover = near
                 self._update_anim()
                 self.update()
-        name = self._button_at(pos) if self.hover else None
+        name = self._button_at(pos)
+        if name is None and self._gestures_on() and self._edge_at(pos) == "bottom":
+            name = "edge"
         if name != self._hover_btn:
             self._hover_btn = name
             self.update()
@@ -1557,10 +1918,13 @@ class PhoneWindow(QWidget):
         if e.button() != Qt.LeftButton:
             return
         pos = e.position()
-        if self.hover and self._button_at(pos):
-            return  # the first click already pressed the button
+        name = self._button_at(pos)
+        if name:
+            if name == "back":
+                self._button(name)  # two pages back; for the others the first click was enough
+            return
         alt = bool(e.modifiers() & Qt.AltModifier)
-        if self._gestures_on() and not alt and self.phone_rect().contains(pos):
+        if self._gestures_on() and not alt and (self.phone_rect().contains(pos) or self._edge_at(pos)):
             # second press of a double-click. If the first click is still held back, both are
             # sent together as a double tap on release; if it already went out, this is a tap.
             double = self._tap_timer.isActive()
@@ -1624,8 +1988,34 @@ class PhoneWindow(QWidget):
             return QRectF(r.x() + r.width() * 0.1, r.bottom() - r.height() * 0.4, 1, 20).toRect()
         return super().inputMethodQuery(query)
 
+    def eventFilter(self, watched, e):
+        if e.type() in (QEvent.FocusIn, QEvent.FocusOut):  # of the Ask AI line: a small window makes room for it
+            QTimer.singleShot(0, self._place_chat)
+        if e.type() == QEvent.KeyPress and e.key() in (Qt.Key_Up, Qt.Key_Down) and not self.ai.busy \
+                and not e.modifiers() & Qt.ControlModifier:
+            at = self._asked_at + (1 if e.key() == Qt.Key_Down else -1)  # earlier requests, as in a terminal
+            at = max(0, min(len(self._asked), at))
+            if at != self._asked_at:
+                if self._asked_at == len(self._asked):
+                    self._draft = self._chat.text()
+                self._asked_at = at
+                self._chat.setText([*self._asked, self._draft][at])
+            return True
+        return super().eventFilter(watched, e)
+
+    def focusNextPrevChild(self, _next):
+        return False  # Tab is a key for the iPhone
+
     def keyPressEvent(self, e):
         mods = e.modifiers()
+        if self._writing():  # what the line has no use for
+            if e.key() == Qt.Key_Escape:
+                self.setFocus()
+            if not mods & Qt.ControlModifier and e.key() != Qt.Key_F11:
+                return
+        if e.key() == Qt.Key_Escape and self.fullscreen and self.ai.busy:
+            self.ai.stop()
+            return
         if e.key() == Qt.Key_F11 or (e.key() == Qt.Key_Escape and self.fullscreen):
             if not e.isAutoRepeat():
                 self.toggle_fullscreen()
@@ -1640,6 +2030,9 @@ class PhoneWindow(QWidget):
                 self._phone("button", "volumeUp")
             elif is_key(e, (Qt.Key_Down,)):
                 self._phone("button", "volumeDown")
+            elif self._live() and not self._writing() and HID_CTRL_VKS.get(e.nativeVirtualKey(), e.key()) in HID_CTRL_KEYS:
+                shift = (HID_SHIFT,) if mods & Qt.ShiftModifier else ()
+                self._keys((*shift, *HID_CTRL_KEYS[HID_CTRL_VKS.get(e.nativeVirtualKey(), e.key())]), rep)
             elif rep:
                 pass  # Home / App Switcher / toggles: once per key press
             elif is_key(e, (Qt.Key_H,), (VK_H,)):
@@ -1660,6 +2053,12 @@ class PhoneWindow(QWidget):
                 self._phone("back")
             elif is_key(e, (Qt.Key_V,), (VK_V,)):
                 self._paste()
+            elif is_key(e, (Qt.Key_C,), (VK_C,)):
+                self._copy()
+            elif is_key(e, (Qt.Key_O,), (VK_O,)):
+                self.open_app()
+            elif is_key(e, (Qt.Key_T,), (VK_T,)):
+                self.screen_text()
             elif is_key(e, (Qt.Key_I,), (VK_I,)):
                 self._toggle_stats()
             elif is_key(e, (Qt.Key_R,), (VK_R,)):
@@ -1672,6 +2071,10 @@ class PhoneWindow(QWidget):
                 self._toggle_control()
             else:
                 super().keyPressEvent(e)
+            return
+        if self._live() and e.key() in HID_KEYS and not mods & Qt.AltModifier:
+            shift = mods & Qt.ShiftModifier or e.key() == Qt.Key_Backtab
+            self._keys(((HID_SHIFT,) * bool(shift) + HID_KEYS[e.key()]), e.isAutoRepeat())
             return
         if self._control_ready():
             text = key_text(e)
@@ -1693,6 +2096,7 @@ class PhoneWindow(QWidget):
         ctl.triggered.connect(self._toggle_control)
         m.addAction(ctl)
         m.addAction("Set Up iPhone Control...", self.open_setup)
+        m.addAction("Open App or Link...\tCtrl+O", self.open_app).setEnabled(self._live())
         for label, method, args in (
             ("Home\tCtrl+H", "home", ()),
             ("App Switcher\tCtrl+J", "app_switcher", ()),
@@ -1708,6 +2112,20 @@ class PhoneWindow(QWidget):
             a.setEnabled(ready)
         paste = m.addAction("Paste PC Clipboard\tCtrl+V", self._paste)
         paste.setEnabled(ready)
+        m.addAction("Copy from iPhone\tCtrl+C", self._copy).setEnabled(self._live())
+        m.addAction("Text on the Screen...\tCtrl+T", self.screen_text).setEnabled(self._live())
+        models = m.addMenu("Ask AI With")
+        for entry in ai.MODELS:
+            if entry is None:
+                models.addSeparator()
+                continue
+            label, model = entry
+            a = models.addAction(label, lambda model=model: self._set_ai_model(model))
+            a.setCheckable(True)
+            a.setChecked(self.settings.get("ai_model") == model)
+        models.addSeparator()
+        models.addAction("New Conversation", self.ai.stop)
+        self._saved_menu(m)
         m.addAction("Send Files to iPhone...", self.choose_files)
         m.addAction("Get Files from iPhone...", self.send_files)
         m.addAction("Control iPhone from Another Device...", lambda: self.remote.open("iphone")).setEnabled(self._live())
@@ -1715,6 +2133,10 @@ class PhoneWindow(QWidget):
         auto = QAction("Connect to My iPhone by Itself", m, checkable=True, checked=bool(self.settings.get("auto_connect", True)))
         auto.triggered.connect(self._toggle_auto_connect)
         m.addAction(auto)
+        notes = QAction("Show iPhone Notifications on This PC", m, checkable=True,
+                        checked=bool(self.settings.get("notifications", True)))
+        notes.triggered.connect(self._toggle_notifications)
+        m.addAction(notes)
         m.addSeparator()
         top = QAction("Always on Top", m, checkable=True, checked=self.settings.get("always_on_top", False))
         top.triggered.connect(lambda: self._button("pin"))
@@ -1755,7 +2177,8 @@ class PhoneWindow(QWidget):
         m.addAction(boot)
         screen = (self.screen() or QApplication.primaryScreen()).availableGeometry()
         for label, k in (("Small", 0.5), ("Medium", 0.72), ("Large", 0.92)):
-            size.addAction(label, lambda k=k: self.set_phone_height(screen.height() * k))
+            size.addAction(label, lambda k=k: self.set_phone_height(
+                min(screen.height() * k, screen.height() - FRAME_H)))
         m.addSeparator()
         m.addAction("Save Screenshot\tCtrl+S", self.screenshot)
         m.addAction("Copy Screenshot\tCtrl+Shift+S", self.copy_screenshot)
@@ -1765,6 +2188,11 @@ class PhoneWindow(QWidget):
         rec.triggered.connect(self._toggle_recording)
         m.addAction(rec)
         m.addAction("Rename PC...", self._rename)
+        languages = m.addMenu("Language / Ngôn ngữ")
+        for label, code in lang.LANGUAGES:
+            a = languages.addAction(label, lambda code=code: self._set_language(code))
+            a.setCheckable(True)
+            a.setChecked(lang.current == code)
         vis = QAction("Visible in Screen Mirroring", m, checkable=True, checked=bool(self.rx and self.rx.advertised))
         vis.setEnabled(self.rx is not None)
         vis.triggered.connect(self._toggle_advertised)
@@ -1774,6 +2202,7 @@ class PhoneWindow(QWidget):
         m.addAction("Open Log", self._open_log)
         m.addSeparator()
         m.addAction("Quit", QApplication.quit)
+        translate(m)
         m.exec(e.globalPos())
 
     def _button(self, name):
@@ -1785,8 +2214,14 @@ class PhoneWindow(QWidget):
             self.showMinimized()
         elif name == "control":
             self._toggle_control()
-        elif name == "home":
+        elif name in ("home", "home2"):
             self._phone("home")
+        elif name == "back":
+            self._phone("back")
+        elif name == "apps":
+            self._phone("app_switcher")
+        elif name == "ai":
+            self.ai.stop() if self.ai.busy else self._ask_ai()
         elif name == "pin":
             on = not self.settings.get("always_on_top", False)
             self.settings["always_on_top"] = on
@@ -1797,11 +2232,20 @@ class PhoneWindow(QWidget):
             self.show()
         self.update()
 
+    def _set_language(self, code):
+        self.settings["language"] = code
+        self.settings.save()
+        lang.use(code)
+        self._answer.setToolTip(t("Click to close"))
+        if not self.ai.busy:
+            self._chat.setPlaceholderText(t(ASK))
+        self.update()
+
     def _rename(self):
         from PySide6.QtWidgets import QInputDialog
 
         name, ok = QInputDialog.getText(
-            self, "PC Name", "Name of this PC in Screen Mirroring on the iPhone:", text=self.settings["name"]
+            self, t("PC Name"), t("Name of this PC in Screen Mirroring on the iPhone:"), text=self.settings["name"]
         )
         name = name.strip()
         if ok and name and self.rx:
@@ -1906,6 +2350,8 @@ class PhoneWindow(QWidget):
         self.update()
 
     def _show_message(self, title, text):
+        title, text = t(title), t(text)
+        self._clicked, self._folder_told = self._open_saved_folder, time.monotonic()
         if self._tray:
             self._tray.showMessage(title, text, app_icon(), 6000)
         else:
@@ -1913,8 +2359,9 @@ class PhoneWindow(QWidget):
 
     def _notify_saved(self, title, path):
         self._saved_folder = Path(path).parent
+        self._clicked, self._folder_told = self._open_saved_folder, time.monotonic()
         if self._tray:
-            self._tray.showMessage(title, f"{path}\nClick to open the folder", app_icon(), 4000)
+            self._tray.showMessage(t(title), f"{path}\n" + t("Click to open the folder"), app_icon(), 4000)
         else:
             self._hint(title)
 
@@ -1949,9 +2396,11 @@ class PhoneWindow(QWidget):
         menu.addAction("Show Window", self._show_front)
         menu.addAction("Hide Window", self.hide)
         menu.addAction("Quit", QApplication.quit)
+        texts = [(a, a.text()) for a in menu.actions()]
+        menu.aboutToShow.connect(lambda: [a.setText(t(text)) for a, text in texts])
         tray.setContextMenu(menu)
         tray.activated.connect(lambda reason: self._show_front() if reason == QSystemTrayIcon.Trigger else None)
-        tray.messageClicked.connect(self._open_saved_folder)
+        tray.messageClicked.connect(lambda: self._clicked())
         tray.show()
         self._tray = tray
         self._tray_menu = menu  # the tray does not take ownership of the menu

@@ -1,6 +1,7 @@
 """Tests for iOS 27+ native CoreDevice helpers, NativeSession, and DeviceManager routing."""
 import asyncio
 import io
+import re
 import sys
 import types
 import unittest
@@ -57,10 +58,13 @@ class NativeHelpersTest(unittest.TestCase):
         service.list_processes.return_value = [{"processIdentifier": 7, "executableURL": {"relative": path}},
                                                {"processIdentifier": 8, "executableURL": {"relative": "file:///usr/libexec/SpringBoard"}}]
         service.__aenter__.return_value = service
-        for error, ended in ((native.axtree.NoAnswer("x"), [mock.call(7, 9)]), (native.axtree.AXTreeError("closed"), [])):
+        for error, locked, ended in ((native.axtree.NoAnswer("x"), False, [mock.call(7, 9)]),
+                                     (native.axtree.NoAnswer("x"), True, []),  # only slow
+                                     (native.axtree.AXTreeError("closed"), False, [])):
             service.send_signal_to_process.reset_mock()
             with mock.patch("pymobiledevice3.remote.core_device.app_service.AppServiceService", return_value=service), \
                     mock.patch.object(native.axtree.AXTree, "open", mock.AsyncMock(side_effect=[error, tree])), \
+                    mock.patch.object(native.NativeSession, "_async_is_locked", mock.AsyncMock(return_value=locked)), \
                     mock.patch.object(native.axtree, "place"):
                 elements, _ = asyncio.run(native.NativeSession(udid="A")._async_read_screen(1.0))
             self.assertEqual((len(elements) >= 2, service.send_signal_to_process.mock_calls), (True, ended))
@@ -197,15 +201,16 @@ class NativeSessionMockTest(unittest.TestCase):
                 async def __aexit__(self, *exc):
                     return None
 
-                async def get_text(self):
-                    return "OLD_CLIP"
+                async def get(self, data_policy=None):
+                    return {"items": [pasteboard_service.text_item("OLD_CLIP")]}
 
                 async def set_text(self, value):
                     pb_log.append(value)
                     return {}
 
-            fake_pb_mod = types.SimpleNamespace(PasteboardService=FakePasteboard)
-            with mock.patch.dict(sys.modules, {"pymobiledevice3.remote.core_device.pasteboard_service": fake_pb_mod}):
+            from pymobiledevice3.remote.core_device import pasteboard_service
+
+            with mock.patch.object(pasteboard_service, "PasteboardService", FakePasteboard):
                 sess.tap(215, 466, count=2)
                 sess.long_press(100, 100, seconds=1.2)
                 sess.swipe(50, 500, 50, 200, duration=0.4)
@@ -223,9 +228,131 @@ class NativeSessionMockTest(unittest.TestCase):
             self.assertEqual(pb_log, ["Xin chào", "OLD_CLIP"])
             # Cmd+V followed by release and Enter
             self.assertIn(("send_keyboard", 42, (227, 25)), events)
+            sent = [e[2] for e in events if e[0] == "send_keyboard"]
+            self.assertEqual(sent[sent.index((227, 25)) - 1], (227,))  # Cmd is down before V
             self.assertIn(("send_keyboard", 42, (40,)), events)
         finally:
             sess.close()
+
+
+class TypingTest(unittest.TestCase):
+    """Against a text field that treats keys and pastes as iOS 27.3 was seen to."""
+
+    def setUp(self):
+        self.field = field = {"text": "", "selected": 0, "clip": "OLD", "held": ()}
+
+        class Hid:
+            async def create_keyboard_service(self):
+                return 1
+
+            async def send_keyboard(self, _id, held=()):
+                new, before = set(held) - set(field["held"]), field["held"]
+                field["held"] = tuple(held)
+                kept = field["text"][:len(field["text"]) - field["selected"]]
+                for key in new - {0xE1, 0xE3}:
+                    if key == 0x50:
+                        field["selected"] += 0xE1 in before
+                        continue
+                    if key == 0x19 and 0xE3 in before:
+                        gap = kept and not re.search(r"""[\s'"/#@(…-]$""", kept) and field["clip"][0].isalnum()
+                        field["text"] = kept + " " * bool(gap) + field["clip"]
+                    elif key == 0x06 and 0xE3 in before:
+                        field["clip"] = field["copies"]
+                        continue
+                    elif key == 0x2A:
+                        whole = field["selected"] and kept.endswith(" ")
+                        field["text"] = kept[:-1] if whole or not field["selected"] else kept
+                    else:
+                        field["text"] = kept + ({0x19: "v", 0x28: "\n", 0x62: "0"}.get(key) or chr(key - 0x59 + 49))
+                    field["selected"] = 0
+
+        class Pasteboard:
+            def __init__(self, _rsd):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return None
+
+            async def get(self, data_policy=None):
+                item = pasteboard_service.text_item(field["clip"])
+                return {"pasteboard": {"items": [item], "metadata": {"changeCount": field["clip"]}}}
+
+            async def set_text(self, value):
+                field["clip"] = value
+
+            async def set(self, items):
+                field["items"] = items
+
+        self.sess = sess = native.NativeSession(udid="A", hid_idle_secs=0)
+
+        async def ensure():
+            sess._word = ""
+            return Hid()
+
+        sess._async_ensure_hid = ensure
+        from pymobiledevice3.remote.core_device import pasteboard_service
+
+        patch = mock.patch.object(pasteboard_service, "PasteboardService", Pasteboard)
+        patch.start()
+        self.addCleanup(patch.stop)
+        real = asyncio.sleep
+        patch = mock.patch.object(native.asyncio, "sleep", lambda _s: real(0))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def typed(self, *pieces):
+        self.field.update(text="", selected=0)
+        self.sess._word = ""
+
+        async def go():
+            for piece in pieces:
+                await self.sess._async_type_text(piece)
+
+        asyncio.run(go())
+        self.assertEqual((self.field["clip"], self.field["held"]), ("OLD", ()))
+        return self.field["text"]
+
+    def test_pieces_come_out_as_typed(self):
+        for pieces, want in (
+            ("xin chào", "xin chào"),
+            (("v", "i", "e", "\bê", "t", "\b\bệt", " ", "n", "am"), "việt nam"),  # Unikey
+            (("mo", "o", "n", " ", "a", ".", "b", "@", "c", ",", "d"), "moon a.b@c,d"),
+            (("1", "2", "3", "a", "b"), "123ab"),
+            (("hello", "\b\b", "p", " ok", "\b", "\b", "\b", "\b"), "hel"),
+            (("a", "\n", "b\nc"), "a\nb\nc"),
+        ):
+            with self.subTest(want=want):
+                self.assertEqual(self.typed(*pieces), want)
+
+    def test_only_what_is_safe_to_select_is_typed_again(self):
+        for first, then, selected in (("moon", "a", 4), ("❤️", "a", 0), ("a👍🏽", "b", 0), ("x" * 31, "b", 0), ("a/b", "c", 1)):
+            with self.subTest(first):
+                self.typed(first)
+                self.assertEqual(len(self.sess._word), selected)
+        self.typed("moon")
+        with mock.patch.object(self.sess, "connect"), mock.patch.object(self.sess, "_runner"), \
+                mock.patch.object(self.sess, "_async_press_button", mock.Mock()):
+            self.sess.press_button("home")
+        self.assertEqual(self.sess._word, "")  # another field may be in front now
+
+    def test_copy_and_paste_of_a_picture(self):
+        self.field.update(text="", copies="mã 1")
+        runner = types.SimpleNamespace(call=lambda coro, timeout: asyncio.run(coro))
+        with mock.patch.object(self.sess, "connect"), mock.patch.object(self.sess, "_runner", runner), \
+                mock.patch.object(self.sess, "_arm_hid_timer"):
+            self.assertEqual(self.sess.copy_text(), "mã 1")
+            self.assertEqual(self.sess.copy_text(), "")  # nothing new: not what was copied long ago
+            self.sess.paste_image(b"PNG")
+        self.assertEqual(self.field["items"], [{"types": ["public.png"], "data": {"public.png": {"data": b"PNG"}}}])
+
+    def test_a_word_is_not_selected_again_after_a_touch_or_a_while(self):
+        self.typed("ab")
+        self.sess._word_at -= native.WORD_KEPT_S
+        asyncio.run(self.sess._async_type_text("c"))
+        self.assertEqual(self.field["text"], "ab c")  # rather a space too many than text overwritten
 
 
 class DeviceManagerRoutingTest(unittest.TestCase):

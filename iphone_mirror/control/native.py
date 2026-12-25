@@ -31,11 +31,16 @@ log = logging.getLogger(__name__)
 
 HID_MAX = 65535
 
+# The word typed last, as far as it has to be selected to go on with it. Not back to ' " / # @ ( - or a space:
+# iOS adds none after those. And only characters that are one step of the cursor each: no emoji, no loose accents.
+WORD_END = re.compile(r"[\w!$%&)*+,.:;<=>?\[\\\]^`{|}~]*$")
+WORD_KEPT_S = 10.0  # after this long the cursor may have been moved on the iPhone itself
+
 # Named hardware buttons -> (usage_page, usage_code, hold_seconds)
 BUTTON_MAP: dict[str, tuple[int, int, float]] = {
     "home": (0x0C, 0x40, 0.05),
-    "lock": (0x0C, 0x30, 0.50),
-    "power": (0x0C, 0x30, 0.50),
+    "lock": (0x0C, 0x30, 0.10),  # held half a second it opens Siri instead (iOS 27.3.1)
+    "power": (0x0C, 0x30, 0.10),
     "volume_up": (0x0C, 0xE9, 0.05),
     "volume-up": (0x0C, 0xE9, 0.05),
     "volume_down": (0x0C, 0xEA, 0.05),
@@ -541,6 +546,7 @@ class NativeSession:
         self._hid = None
         self._hid_shared = False
         self._kb_service_id: int | None = None
+        self._word, self._word_at = "", 0.0  # typed last, right before the cursor
         self._hid_last_used = 0.0
         self._ax: axtree.AXTree | None = None
         self._processes: dict[int, str] = {}  # pid -> name of its executable
@@ -700,6 +706,7 @@ class NativeSession:
         # An open stream lets everybody's touches through. A second one would stop the picture in the
         # window that shows the first, and without any iOS drops touches silently: so look every time.
         # ponytail: a touch session older than the window still stops it for some seconds, once
+        self._word = ""  # a touch may move the cursor
         shared = self.live or live_elsewhere(self.udid)
         if self._hid is not None and shared != self._hid_shared:
             await self._async_close_hid()
@@ -898,66 +905,149 @@ class NativeSession:
             return {"ok": True, "length": len(normalized)}
 
     async def _async_type_text(self, text: str):
-        from pymobiledevice3.remote.core_device.hid_service import (
-            KEY_BACKSPACE,
-            KEY_ENTER,
-            KEY_LEFT_GUI,
-            KEY_V,
-        )
+        """iOS puts a space between a word (or a comma...) and what is pasted right after it, so a word that
+        goes on is selected and pasted anew. Real keys would not do: a Telex keyboard on the iPhone turns "moon"
+        into "môn". Only short numbers are typed as keys, for code fields with a box for each."""
+        from pymobiledevice3.remote.core_device import hid_service as keys
         from pymobiledevice3.remote.core_device.pasteboard_service import PasteboardService
 
         if not text:
             return
+        # ponytail: a cursor put behind a word by hand still gets that space, the text there is unknown
+        word = self._word if time.monotonic() - self._word_at < WORD_KEPT_S else ""
+        hid = await self._async_ensure_hid()  # this forgets the word
+        if self._kb_service_id is None:
+            self._kb_service_id = await hid.create_keyboard_service()
 
+        async def press(*held, wait=0.03):  # at 0.01 iOS misses some
+            await hid.send_keyboard(self._kb_service_id, held)
+            await asyncio.sleep(wait)
+
+        async def tap_key(key):
+            await press(key)
+            await press()
+
+        async def select(count):
+            for _ in range(count):
+                await press(keys.KEY_LEFT_SHIFT)
+                await press(keys.KEY_LEFT_SHIFT, keys.KEY_LEFT)
+            await press()
+
+        async with contextlib.AsyncExitStack() as stack:
+            pb = previous = None
+
+            async def put(old, new):
+                """Make ``old``, the word before the cursor, ``new``."""
+                nonlocal pb, previous
+                if old == new:
+                    return
+                if old.startswith(new):
+                    # Backspace alone may only remove a suggestion, so select first. But not a whole
+                    # word: iOS would take the space before it along.
+                    if len(old) - len(new) > (not new):
+                        await select(len(old) - max(len(new), 1))
+                        await tap_key(keys.KEY_BACKSPACE)
+                    if not new:
+                        await tap_key(keys.KEY_BACKSPACE)
+                    return
+                if new.isascii() and new.isdigit() and new.startswith(old) and len(new) <= 12:
+                    for c in new[len(old):]:
+                        await tap_key(0x59 + (int(c) - 1) % 10)  # keypad: a digit in every keyboard layout
+                    return
+                if pb is None:
+                    pb = await stack.enter_async_context(PasteboardService(self._rsd))
+                    with contextlib.suppress(Exception):
+                        previous = await self._async_clipboard(pb)
+                await pb.set_text(new)
+                await select(len(old))
+                await press(keys.KEY_LEFT_GUI)  # held first: together with V, iOS types a "v"
+                await press(keys.KEY_LEFT_GUI, keys.KEY_V)
+                await press(wait=0.15)
+
+            try:
+                now = word
+                for c in text:
+                    if c == "\b" and (now[-1:].isspace() or WORD_END.search(now[-1:])[0]):
+                        now = now[:-1]
+                    elif c in "\b\n":
+                        await put(word, now)
+                        await tap_key(keys.KEY_ENTER if c == "\n" else keys.KEY_BACKSPACE)
+                        word = now = ""
+                    else:
+                        now = unicodedata.normalize("NFC", now + c)
+                await put(word, now)
+                self._word = WORD_END.search(now)[0]
+                if len(self._word) > 30:  # selecting it would take seconds
+                    self._word = ""
+                self._word_at = time.monotonic()
+            finally:
+                with contextlib.suppress(Exception):
+                    await press()  # stopped half-way: no key may stay down
+                if previous is not None:
+                    with contextlib.suppress(Exception):
+                        await pb.set_text(previous)
+
+    def press_keys(self, *held: int) -> None:
+        """One key of a keyboard, by its HID usage, with the modifiers named before it."""
+        with self._lock:
+            self.connect()
+            self._runner.call(self._async_press_keys(*held), timeout=10.0)
+            self._arm_hid_timer()
+
+    async def _async_press_keys(self, *held: int):
         hid = await self._async_ensure_hid()
         if self._kb_service_id is None:
             self._kb_service_id = await hid.create_keyboard_service()
-        kb_id = self._kb_service_id
+        try:
+            for n in range(1, len(held) + 1):  # one after the other: all at once, iOS misses the modifiers
+                await hid.send_keyboard(self._kb_service_id, held[:n])
+                await asyncio.sleep(0.03)
+        finally:
+            await hid.send_keyboard(self._kb_service_id, ())
+        await asyncio.sleep(0.03)
 
-        # Split around special control chars (\n, \b) while pasting normal chunks cleanly
-        parts = re.split(r"([\n\b])", text)
-        previous_pb: str | None = None
-        has_paste_chunk = any(p and p not in ("\n", "\b") for p in parts)
+    def copy_text(self) -> str:
+        """Copy what is selected on the iPhone, and return that text. "": nothing (or no text) was copied."""
+        from pymobiledevice3.remote.core_device import hid_service as keys
+        from pymobiledevice3.remote.core_device import pasteboard_service as pasteboard
 
-        if has_paste_chunk:
+        async def go():
+            async with pasteboard.PasteboardService(self._rsd) as pb:
+                async def state():
+                    snapshot = await pb.get(data_policy=pasteboard.POLICY_ALL_PROMISED)
+                    about = (snapshot.get("pasteboard") or {}).get("metadata") or {}
+                    return about.get("nonce"), about.get("changeCount")
+
+                before = await state()
+                await self._async_press_keys(keys.KEY_LEFT_GUI, keys.KEY_C)
+                for _ in range(12):
+                    await asyncio.sleep(0.1)
+                    if await state() != before:
+                        return await self._async_clipboard(pb)
+
+        with self._lock:
+            self.connect()
+            return self._runner.call(go(), timeout=15.0) or ""
+
+    @staticmethod
+    async def _async_clipboard(pb):
+        """Its text. Not with get_text(): after a copy in Notes that takes a minute, and nothing else goes on."""
+        from pymobiledevice3.remote.core_device.pasteboard_service import POLICY_PROMISE_SECONDARY, snapshot_text
+
+        return snapshot_text(await pb.get(data_policy=POLICY_PROMISE_SECONDARY))
+
+    def paste_image(self, png: bytes) -> None:
+        from pymobiledevice3.remote.core_device import hid_service as keys
+        from pymobiledevice3.remote.core_device.pasteboard_service import PasteboardService, data_item
+
+        async def go():
             async with PasteboardService(self._rsd) as pb:
-                with contextlib.suppress(Exception):
-                    previous_pb = await pb.get_text()
-                try:
-                    for part in parts:
-                        if not part:
-                            continue
-                        if part == "\n":
-                            await hid.send_keyboard(kb_id, (KEY_ENTER,))
-                            await asyncio.sleep(0.03)
-                            await hid.send_keyboard(kb_id, ())
-                        elif part == "\b":
-                            await hid.send_keyboard(kb_id, (KEY_BACKSPACE,))
-                            await asyncio.sleep(0.03)
-                            await hid.send_keyboard(kb_id, ())
-                        else:
-                            await pb.set_text(part)
-                            await asyncio.sleep(0.05)
-                            await hid.send_keyboard(kb_id, (KEY_LEFT_GUI, KEY_V))
-                            await asyncio.sleep(0.05)
-                            await hid.send_keyboard(kb_id, ())
-                            await asyncio.sleep(0.10)
-                finally:
-                    with contextlib.suppress(Exception):
-                        await hid.send_keyboard(kb_id, ())  # stopped half-way: no key may stay down
-                    if previous_pb is not None:
-                        with contextlib.suppress(Exception):
-                            await pb.set_text(previous_pb)
-        else:
-            try:
-                for part in parts:
-                    if part:
-                        await hid.send_keyboard(kb_id, (KEY_ENTER if part == "\n" else KEY_BACKSPACE,))
-                        await asyncio.sleep(0.03)
-                        await hid.send_keyboard(kb_id, ())
-            finally:
-                with contextlib.suppress(Exception):
-                    await hid.send_keyboard(kb_id, ())
+                await pb.set([data_item("public.png", png)])
+            await self._async_press_keys(keys.KEY_LEFT_GUI, keys.KEY_V)
+
+        with self._lock:
+            self.connect()
+            self._runner.call(go(), timeout=30.0)
 
     def press_button(self, button: str) -> dict[str, Any]:
         """Press a hardware button: home, lock, volume_up, volume_down, mute, siri."""
@@ -965,6 +1055,7 @@ class NativeSession:
         if key not in BUTTON_MAP:
             raise ValueError(f"Unknown button {button!r}. Expected one of: {sorted(BUTTON_MAP)}")
         usage_page, usage_code, hold = BUTTON_MAP[key]
+        self._word = ""
         with self._lock:
             self.connect()
             self._runner.call(self._async_press_button(usage_page, usage_code, hold), timeout=15.0)
@@ -982,14 +1073,14 @@ class NativeSession:
             await asyncio.sleep(hold)
             await btn.send_button(usage_page, usage_code, HID_BUTTON_STATE_UP)
 
-    def list_apps(self, include_system: bool = False) -> list[dict[str, Any]]:
-        """List installed applications via CoreDevice AppServiceService."""
+    def list_apps(self, include_system: bool = False, raw: bool = False) -> list[dict[str, Any]]:
+        """List installed applications via CoreDevice AppServiceService. ``raw``: as the iPhone gives them."""
         with self._lock:
             self.connect()
-            apps = self._runner.call(self._async_list_apps(include_system), timeout=30.0)
+            apps = self._runner.call(self._async_list_apps(include_system, raw), timeout=30.0)
             return apps
 
-    async def _async_list_apps(self, include_system: bool) -> list[dict[str, Any]]:
+    async def _async_list_apps(self, include_system: bool, raw: bool = False) -> list[dict[str, Any]]:
         from pymobiledevice3.remote.core_device.app_service import AppServiceService
 
         async with AppServiceService(self._rsd) as svc:
@@ -1000,6 +1091,8 @@ class NativeSession:
                 include_internal_apps=include_system,
                 include_default_apps=True,  # without it iOS 27 leaves out every app, the user's own too
             )
+        if raw:
+            return raw_apps
         out = []
         for item in raw_apps:
             if not isinstance(item, dict):
@@ -1021,6 +1114,7 @@ class NativeSession:
         bid = str(bundle_id).strip()
         if not bid:
             raise ValueError("bundle_id must not be empty")
+        self._word = ""
         with self._lock:
             self.connect()
             res = self._runner.call(self._async_launch_app(bid, kill_existing), timeout=20.0)
@@ -1037,6 +1131,7 @@ class NativeSession:
         bid = str(bundle_id).strip()
         if not bid:
             raise ValueError("bundle_id must not be empty")
+        self._word = ""
         with self._lock:
             self.connect()
             killed = self._runner.call(self._async_terminate_app(bid), timeout=20.0)
@@ -1061,6 +1156,7 @@ class NativeSession:
         target_url = str(url).strip()
         if not target_url:
             raise ValueError("url must not be empty")
+        self._word = ""
         with self._lock:
             self.connect()
             res = self._runner.call(
@@ -1146,7 +1242,11 @@ class NativeSession:
         return elements, truncated
 
     async def _async_restart_ax_service(self) -> None:
-        """It hangs now and then and answers nobody until it is ended; iOS starts it for the next connection."""
+        """It hangs now and then and answers nobody until it is ended; iOS starts it for the next connection.
+        Not while the iPhone is locked: it is slow then, and ending it would cut off who still hears from it."""
+        with contextlib.suppress(Exception):
+            if await self._async_is_locked():
+                return
         from pymobiledevice3.remote.core_device.app_service import AppServiceService
 
         async with AppServiceService(self._rsd) as svc:

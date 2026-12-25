@@ -63,7 +63,7 @@ def _req_str(args: dict[str, Any], key: str, allow_empty: bool = False) -> str:
 
 
 def _text_result(data: Any, is_error: bool = False) -> dict[str, Any]:
-    text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, indent=2)
+    text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, separators=(",", ":"))  # tokens cost
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 

@@ -1,4 +1,5 @@
 """Window tests (offscreen Qt, no iPhone). Run:  python -m pytest tests"""
+import json
 import os
 import sys
 import tempfile
@@ -20,6 +21,7 @@ from iphone_mirror import ui  # noqa: E402
 from iphone_mirror.config import Settings  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
+WINDOWS = []  # kept, as in the app: Qt crashes when a window is garbage collected at a bad moment, or on another thread
 
 
 class FakeReceiver:
@@ -84,7 +86,10 @@ class AskDeviceTest(unittest.TestCase):
 
 def make_window():
     tmp = tempfile.mkdtemp()
-    win = ui.PhoneWindow(Settings(Path(tmp) / "s.json"), None)
+    settings = Settings(Path(tmp) / "s.json")
+    settings["language"] = "en"
+    win = ui.PhoneWindow(settings, None)
+    WINDOWS.append(win)
     win.rx = FakeReceiver()
     win.on_frame(np.zeros((128, 60, 4), dtype=np.uint8), 60, 128)
     return win
@@ -148,6 +153,28 @@ class ScreenshotTest(unittest.TestCase):
         win.copy_screenshot()
         self.assertTrue(QApplication.clipboard().image().isNull())
         self.assertIn("Nothing", win._bar_label())
+
+
+class PhoneNoticeTest(unittest.TestCase):
+    def test_the_menu_turns_them_on_and_off_and_a_click_shows_the_window(self):
+        win = make_window()
+        win._tray = mock.Mock()
+        win.ctrl = mock.Mock(live=True)
+        win.ctrl.snapshot.return_value = (ui.READY, "", 1)
+        win.on_control(ui.READY, "")
+        win.ctrl.wda.notices("ZALO", "Done.")  # not translated: it is not a text of this app
+        QApplication.processEvents()
+        self.assertEqual(win._tray.showMessage.call_args.args[:2], ("ZALO", "Done."))
+        self.assertEqual(win._clicked, win._show_front)
+        win._notify_saved("Saved", "C:/x/y.png")
+        win.ctrl.wda.notices("ZALO", "Hi")
+        QApplication.processEvents()
+        self.assertEqual(win._clicked, win._open_saved_folder)  # the message about the file may still be there
+        with mock.patch.object(win.settings, "save", create=True):
+            win._toggle_notifications()
+            self.assertIsNone(win.ctrl.wda.notices)
+            win._toggle_notifications()
+        self.assertIsNotNone(win.ctrl.wda.notices)
 
 
 class RecordingFailureTest(unittest.TestCase):
@@ -515,6 +542,290 @@ class FingersTest(unittest.TestCase):
         QTest.touchEvent(win, screen).move(1, self.at(win, 0.3, 0.7), win).commit()
         QTest.touchEvent(win, screen).release(1, self.at(win, 0.3, 0.7), win).commit()
         self.assertEqual([c[0] for c in win.ctrl.calls], ["swipe"])
+
+
+class DockTest(unittest.TestCase):
+    window, at = FingersTest.window, FingersTest.at
+
+    def test_a_drag_from_the_rim_starts_on_the_edge(self):
+        for live in (True, False):
+            win = self.window(live)
+            r = win.phone_rect()
+            for start, end, first in (
+                (ui.QPointF(r.center().x(), r.bottom() + 12), (0.5, 0.4), (0.5, 1.0)),
+                (ui.QPointF(r.left() - 12, r.center().y()), (0.6, 0.5), (0.0, 0.5)),
+                (ui.QPointF(r.right() + 12, r.center().y()), (0.4, 0.5), (1.0, 0.5)),
+            ):
+                win.ctrl.calls.clear()
+                pos = win.pos()
+                QTest.mousePress(win, Qt.LeftButton, Qt.NoModifier, start.toPoint())
+                self.assertEqual(win.ctrl.calls, [])  # not before it moves
+                QTest.mouseMove(win, self.at(win, *end))
+                QTest.mouseRelease(win, Qt.LeftButton, Qt.NoModifier, self.at(win, *end))
+                name, x, y, *_ = win.ctrl.calls[0]
+                self.assertEqual((name, round(x, 1), round(y, 1)), ("touch" if live else "swipe", *first))
+                self.assertEqual(len(win.ctrl.calls), 3 if live else 1)
+                self.assertEqual(win.pos(), pos)
+
+    def test_a_click_on_the_handle_is_home_and_beside_the_screen_nothing(self):
+        for live in (True, False):
+            win = self.window(live)
+            r = win.phone_rect()
+            QTest.mouseClick(win, Qt.LeftButton, pos=ui.QPointF(r.left() - 12, r.center().y()).toPoint())
+            win._flush_tap()
+            self.assertEqual(win.ctrl.calls, [])
+            QTest.mouseClick(win, Qt.LeftButton, pos=ui.QPointF(r.center().x(), r.bottom() + 12).toPoint())
+            self.assertEqual(win.ctrl.calls, [("home",)])
+
+    def test_the_buttons_do_not_start_behind_the_taskbar(self):
+        area = ui.QApplication.primaryScreen().availableGeometry()
+        win = ui.PhoneWindow({"x": 10, "y": area.bottom() - 500, "phone_height": 420}, None)
+        WINDOWS.append(win)
+        self.assertLessEqual(win.geometry().bottom(), area.bottom())
+
+    def test_buttons(self):
+        win = self.window()
+        win.hover = False  # they do not wait for the mouse to come over the window
+        for name in ("back", "home2", "apps"):
+            QTest.mouseClick(win, Qt.LeftButton, pos=win._dock_buttons()[name].center().toPoint())
+        self.assertEqual(win.ctrl.calls, [("back",), ("home",), ("app_switcher",)])
+        win.ctrl.snapshot = lambda: (ui.OFF, "", 2)
+        win.on_control(ui.OFF, "")
+        self.assertEqual((win._dock_buttons(), win._chat.isVisible()), ({}, False))
+
+    def test_keys_go_to_the_iphone_unless_the_line_is_being_written(self):
+        win = self.window()
+        win.activateWindow()
+        for key, mods in ((Qt.Key_Left, Qt.NoModifier), (Qt.Key_Tab, Qt.NoModifier), (Qt.Key_Right, Qt.ShiftModifier),
+                          (Qt.Key_A, Qt.ControlModifier), (Qt.Key_Left, Qt.ControlModifier | Qt.ShiftModifier)):
+            QTest.keyClick(win, key, mods)
+        self.assertEqual(win.ctrl.calls, [("keys", held, False) for held in (
+            (0x50,), (0x2B,), (0xE1, 0x4F), (0xE3, 0x04), (0xE1, 0xE2, 0x50))])
+        win.ctrl.calls.clear()
+        win._chat.setFocus()
+        QTest.keyClicks(win._chat, "open Maps")
+        for key in (Qt.Key_Left, Qt.Key_Up, Qt.Key_Tab):
+            QTest.keyClick(win._chat, key)
+        win._flush_type()
+        self.assertEqual((win._chat.text(), win.ctrl.calls), ("open Maps", []))
+        QTest.keyClick(win._chat, Qt.Key_Escape)
+        self.assertFalse(win._chat.hasFocus())
+
+    def test_copy_and_paste_of_a_picture(self):
+        win = self.window()
+        win.ctrl.copy = lambda got: got("mã 1234")
+        QTest.keyClick(win, Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(QApplication.clipboard().text(), "mã 1234")
+        QApplication.clipboard().setImage(ui.app_icon().pixmap(16, 16).toImage())
+        QTest.keyClick(win, Qt.Key_V, Qt.ControlModifier)
+        name, png = win.ctrl.calls[-1]
+        self.assertEqual((name, png[:4]), ("paste_image", b"\x89PNG"))
+
+    def test_ask_ai(self):
+        win = self.window()
+        win.settings["ai_allowed"] = True
+        with mock.patch.object(ui.ai.CLAUDE, "find", lambda: "claude.exe"), mock.patch.object(win.ai, "ask") as ask:
+            win._chat.setText(" mở Bản đồ ")
+            QTest.keyClick(win._chat, Qt.Key_Return)
+        ask.assert_called_once_with("mở Bản đồ", "haiku")
+        self.assertEqual(win._chat.text(), "")
+        win.ai.step.emit("Typing")
+        self.assertEqual(win._chat.placeholderText(), "Typing...")
+        win.ai.done.emit("<b>Xong</b>", True)
+        self.assertTrue(win._answer.isVisible())
+        self.assertTrue(win.phone_rect().contains(ui.QRectF(win._answer.geometry())))
+        self.assertEqual(win._answer.textFormat(), Qt.PlainText)
+        win.grab()
+        screen = QTest.createTouchDevice()
+        where, win.ctrl.calls = win._answer.geometry().center(), []
+        QTest.touchEvent(win, screen).press(1, where, win).commit()
+        QTest.touchEvent(win, screen).release(1, where, win).commit()
+        self.assertEqual((win.ctrl.calls, win._answer.isVisible()), ([], False))  # the finger closes it
+
+    def test_the_ai_can_always_be_stopped(self):
+        win = self.window()
+        for state, stopped in ((ui.STARTING, 0), (ui.ERROR, 1), (ui.OFF, 1)):
+            win.ai.busy = True
+            win.ctrl.snapshot = lambda state=state: (state, "", 5)
+            with mock.patch.object(win.ai, "stop") as stop, mock.patch.object(win, "_show_control_error"):
+                win.on_control(state, "")
+            self.assertEqual((stop.call_count, "ai" in win._dock_buttons()), (stopped, True), state)
+        win.toggle_fullscreen()
+        with mock.patch.object(win.ai, "stop") as stop:
+            QTest.keyClick(win, Qt.Key_Escape)
+        stop.assert_called_once()
+        self.assertTrue(win.fullscreen)
+        win.ai.busy = False
+
+    def test_a_small_window_makes_room_for_the_line(self):
+        win = self.window()
+        win.set_phone_height(340)
+        self.assertLess(win._chat.width(), 40)
+        QTest.mouseClick(win, Qt.LeftButton, pos=win._dock_buttons()["ai"].center().toPoint())
+        app.processEvents()
+        win._place_chat()
+        self.assertGreater(win._chat.width(), 80)
+        win.grab()
+        QTest.keyClick(win._chat, Qt.Key_F11)
+        self.assertTrue(win.fullscreen)
+
+    def test_two_quick_clicks_on_back_are_two_pages(self):
+        win = self.window()
+        pos = win._dock_buttons()["back"].center().toPoint()
+        QTest.mouseClick(win, Qt.LeftButton, pos=pos)
+        QTest.mouseDClick(win, Qt.LeftButton, pos=pos)
+        self.assertEqual(win.ctrl.calls, [("back",), ("back",)])
+
+
+FAKE_CLAUDE = """
+import json, os, sys
+def say(**m): print(json.dumps(m), flush=True)
+for line in sys.stdin:
+    text = json.loads(line)["message"]["content"]
+    say(type="system", subtype="init", apiKeySource="ANTHROPIC_API_KEY" if text == "key" else "none")
+    if text == "die": sys.exit(3)
+    if text == "over": say(type="rate_limit_event", rate_limit_info={"isUsingOverage": True})
+    for _ in range(99 if text == "loop" else 1):
+        say(type="assistant", message={"content": [{"type": "tool_use", "name": "mcp__iphone__iphone_tap", "input": {}}]})
+    if text == "wait": continue
+    if text == "login": say(type="result", is_error=True, result="Failed to authenticate: sign in")
+    else: say(type="result", is_error=False, result=text + " " + str("ANTHROPIC_API_KEY" in os.environ) + " " + str(os.getpid()))
+"""
+
+
+FAKE_AGY = """
+import json, os, sys
+def say(event, **m): print(json.dumps({"event": event, "conversation_id": "c1", event: m}), flush=True)
+def tool(**info):
+    for state in ("ACTIVE", "DONE"): say("step_update", state=state, step_type="tool", tool_info=info)
+say("init")
+for line in sys.stdin:
+    text = json.loads(line)["message"]["content"]
+    for _ in range(99 if text == "loop" else 1):
+        tool(name="mcp_pocketpane_iphone_tap", parameters={})
+        tool(name="call_mcp_tool", parameters={"ToolName": "iphone_screenshot"})
+    if text == "denied": say("result", status="SUCCESS", response="", denied_actions=[{"action": "mcp"}])
+    elif text in ("recovered", "silent"):
+        say("result", status="SUCCESS", response=text * (text == "recovered"), denied_actions=[{"action": "mcp"}])
+    elif text == "full": say("result", status="ERROR", error="quota exceeded")
+    elif text == "login": print("Authentication required. Please visit the URL to log in:", file=sys.stderr, flush=True)
+    else: say("result", status="SUCCESS", response=text + " " + str("GEMINI_API_KEY" in os.environ or "AGY_LLM_GATEWAY_URL" in os.environ))
+"""
+
+
+class AssistantTest(unittest.TestCase):
+    def setUp(self):
+        self.ai = ai = ui.ai.Assistant(tempfile.mkdtemp())
+        self.addCleanup(ai.forget)
+        self.args = ai._command.__func__
+        ai._command = lambda: (sys.executable, ["-c", FAKE_CLAUDE])
+        self.steps, self.got = [], []
+        ai.step.connect(self.steps.append)
+        ai.done.connect(lambda text, ok: self.got.append((text, ok)))
+        patch = mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def ask(self, text):
+        self.got.clear()
+        self.ai.ask(text, "haiku")
+        self.assertTrue(wait_until(lambda: self.got))
+        self.assertFalse(self.ai.busy)
+        return self.got[0]
+
+    def test_a_conversation_without_the_paid_api(self):
+        (one, ok), (two, _) = self.ask("**ă**"), self.ask("b")
+        self.assertTrue(ok)
+        self.assertEqual((one.split()[:2], two.split()[:2]), (["ă", "False"], ["b", "False"]))  # no key was passed on
+        self.assertEqual(one.split()[2], two.split()[2])  # the same process: it remembers
+        self.assertEqual(self.steps[:2], ["Thinking", "Tapping"])
+
+    def test_it_ends_instead_of_costing_money_or_going_on_for_ever(self):
+        for text, words in (("key", "paid API"), ("over", "used up"), ("loop", "40 steps"), ("login", "not signed in"),
+                            ("die", "unexpectedly")):
+            with self.subTest(text):
+                got, ok = self.ask(text)
+                self.assertIn(words, got)
+                self.assertFalse(ok)
+                self.assertIsNone(self.ai._p)
+        self.assertTrue(self.ask("again")[1])
+
+    def test_a_program_that_does_not_start(self):
+        bad = Path(tempfile.mkdtemp()) / "claude.exe"
+        bad.write_text("not a program")
+        self.ai._command = lambda: (str(bad), [])
+        self.assertIn("unexpectedly", self.ask("a")[0])
+
+    def test_stop(self):
+        self.ai.ask("wait", "haiku")
+        self.assertTrue(wait_until(lambda: "Tapping" in self.steps))
+        p = self.ai._p
+        self.ai.stop()
+        self.assertEqual((self.got, p.state().value), ([("Stopped.", False)], 0))
+
+    def test_gemini(self):
+        self.ai._command = lambda: (self.ai._google_command({}), (sys.executable, ["-c", FAKE_AGY]))[1]
+        erased = []
+        with mock.patch.object(self.ai, "_erase", lambda: erased.append(self.ai._id)), \
+                mock.patch.dict(os.environ, {"GEMINI_API_KEY": "x", "AGY_LLM_GATEWAY_URL": "x"}):
+            for text, want, ok in (("**ă**", "ă False", True), ("denied", "could not finish", False),
+                                   ("full", "quota", False), ("login", "Antigravity CLI is not signed in", False),
+                                   ("loop", "40 steps", False), ("recovered", "recovered", True),
+                                   ("silent", "Done.", True)):  # an old refusal is no failure of a later request
+                with self.subTest(text):
+                    self.got.clear()
+                    self.ai.ask(text, "gemini-x")
+                    self.assertTrue(wait_until(lambda: self.got))
+                    self.assertIn(want, self.got[0][0])
+                    self.assertEqual((self.got[0][1], self.ai._p is None), (ok, not ok))
+        self.assertEqual(self.steps[:3], ["Thinking", "Tapping", "Looking"])
+        self.assertEqual(erased, ["c1"] * 4)  # after each conversation that ended
+
+    def test_gemini_conversations_do_not_stay_on_the_disk(self):
+        home, chat = Path(tempfile.mkdtemp()), "05640616-2075-4ff5-9249-71daa386d251"
+        kept = home / ".gemini/antigravity-cli/brain" / chat
+        (self.ai.folder / "google").mkdir()
+        with mock.patch.object(ui.ai.Path, "home", return_value=home), \
+                mock.patch.object(ui.ai.subprocess, "Popen") as run, \
+                mock.patch.object(ui.ai, "find_agy", return_value="agy.exe"):
+            for text, erased in ((chat, True), ("..", False)):
+                kept.mkdir(parents=True, exist_ok=True)
+                run.reset_mock()
+                (self.ai.folder / "google/last").write_text(text)
+                self.ai.erase_last()
+                self.assertEqual((kept.exists(), run.called), (not erased, erased))
+            run.side_effect = OSError  # not a reason to fail
+            self.ai._id = chat
+            self.ai._erase()
+
+    def test_gemini_gets_the_iphone_tools_and_no_others(self):
+        self.ai._model = "gemini-x"
+        home = Path(tempfile.mkdtemp())
+        config = home / ".gemini/config"
+        config.mkdir(parents=True)
+        (config / "mcp_config.json").write_text('{"mcpServers": {"word": {}}}')
+        (config / "config.json").write_text('{"userSettings": {"x": {"allow": ["mcp(github/get_me)", "read_url(a)"]}}}')
+        with mock.patch.object(ui.ai.Path, "home", return_value=home):
+            _, args = self.args(self.ai)
+            (config / "mcp_config.json").write_text("{broken")
+            self.assertRaises(ValueError, self.args, self.ai)
+        here = self.ai.folder / "google"
+        rules = json.loads(Path(args[args.index("--settings") + 1]).read_text("utf-8"))
+        self.assertEqual(rules["permissions"]["allow"], ["mcp(pocketpane/*)"])
+        self.assertLessEqual({"command(*)", "mcp(word/*)", "mcp(github/*)"}, set(rules["permissions"]["deny"]))
+        self.assertEqual((rules["toolPermission"], rules["useG1Credits"]), ("request-review", False))
+        self.assertNotIn("--dangerously-skip-permissions", args)
+        self.assertIn("excludeDefaultComponents: true", (here / ".agents/agents/pocketpane.md").read_text("utf-8"))
+        tools = json.loads((here / ".agents/mcp_config.json").read_text("utf-8"))["mcpServers"]
+        self.assertEqual(list(tools), ["pocketpane"])
+        self.assertIn("iphone_tap", tools["pocketpane"]["tools"])
+
+    def test_it_gets_the_iphone_tools_and_no_others(self):
+        self.ai._model = "haiku"
+        _, args = self.args(self.ai)
+        self.assertEqual(args[args.index("--tools") + 1], "")
+        self.assertEqual(args[args.index("--allowedTools") + 1], "mcp__iphone")
+        self.assertIn("--strict-mcp-config", args)
 
 
 def wait_until(predicate, timeout=10.0):

@@ -129,6 +129,7 @@ def main():
     win._update_target()
     win._update_visible()
     rx.start()
+    win.ai.erase_last()
     if args.control or (not args.local and settings.get("auto_connect", True) and usb.wifi_udids()):
         ctrl.start()  # an iPhone that was connected before is found again by itself
     if args.record:
@@ -148,6 +149,7 @@ def main():
         QTimer.singleShot(int(args.quit_after * 1000), app.quit)
     code = app.exec()
     settings.save()
+    win.ai.forget()
     win.remote.stop(wait=True)
     try:
         bridge.control.disconnect(win.on_control)  # the window is going away

@@ -89,6 +89,11 @@ Các thao tác dưới đây có hiệu lực khi điều khiển đã **sẵn s
 | Gõ bàn phím | Nhập văn bản. Ký tự được đệm trong khoảng 80 ms; hỗ trợ `Backspace` và `Enter`. Tương thích tốt với các bộ gõ tiếng Việt (Unikey, Microsoft Vietnamese Telex) cũng như bộ gõ Trung/Nhật (IME) |
 | Nhấp chuột giữa | Nút Home |
 | Nút Back bên hông chuột | Quay lại (vuốt từ mép trái màn hình) |
+| Kéo từ **viền ngoài** hình iPhone vào trong | Vuốt từ mép: từ dưới lên về màn hình chính (kéo lên rồi giữ để chuyển ứng dụng), từ trái sang để quay lại. Không cần nhấn đúng sát mép |
+| Nhấp **thanh ngang** dưới hình iPhone | Màn hình chính |
+| 3 nút dưới cửa sổ | Quay lại, Màn hình chính, Trình chuyển đổi ứng dụng |
+| Phím mũi tên, `Tab`, `Esc`, `Delete`, `Home`, `End` (iOS 27+) | Như bàn phím nối với iPhone; giữ `Shift` để chọn chữ, `Ctrl` + trái/phải để nhảy từng từ |
+| Thả một link từ trình duyệt của PC vào cửa sổ (iOS 27+) | Mở link đó trên iPhone |
 | Kéo thanh công cụ trên cùng, hoặc `Alt` + kéo ở bất kỳ đâu | Di chuyển cửa sổ |
 | `Ctrl` + con lăn chuột | Thay đổi kích thước cửa sổ |
 | `Ctrl` + kéo chuột | Hai ngón tay đối xứng qua giữa màn hình: kéo ra xa giữa để phóng to, kéo vào để thu nhỏ, kéo vòng quanh để xoay. Với iOS 26 trở xuống, lệnh được gửi khi nhả chuột |
@@ -102,11 +107,15 @@ Mỗi cú chạm hoặc nhấn giữ sẽ hiển thị hiệu ứng vòng tròn 
 | `Ctrl + H` | Màn hình chính (Home) |
 | `Ctrl + J` | Trình chuyển đổi ứng dụng (App Switcher) |
 | `Ctrl + B` | Quay lại (vuốt từ mép trái) |
+| `Ctrl + O` | Mở ứng dụng hoặc link trên iPhone: gõ vài chữ của tên (không cần dấu) rồi `Enter`. Link đang chép trên PC hiện sẵn ở đầu danh sách (iOS 27+) |
+| `Ctrl + T` | Lấy chữ đang hiện trên màn hình iPhone để chép, kể cả ở ứng dụng không cho chọn chữ (iOS 27+) |
 | `Ctrl + K` | Tìm kiếm Spotlight |
 | `Ctrl + N` | Trung tâm thông báo (Notification Center) |
 | `Ctrl + Shift + N` | Trung tâm điều khiển (Control Center) |
 | `Ctrl + L` | Khóa màn hình iPhone |
-| `Ctrl + V` | Nhập văn bản từ clipboard của PC vào ô đang chọn trên iPhone (tối đa 2000 ký tự) |
+| `Ctrl + V` | Nhập văn bản từ clipboard của PC vào ô đang chọn trên iPhone (tối đa 2000 ký tự). Clipboard đang giữ ảnh thì dán ảnh (iOS 27+) |
+| `Ctrl + C` | Chép chữ đang chọn trên iPhone sang clipboard của PC (iOS 27+) |
+| `Ctrl + A` / `Ctrl + X` / `Ctrl + Z` | Chọn hết / cắt / hoàn tác trên iPhone (iOS 27+) |
 | `Ctrl + Up` / `Ctrl + Down` | Tăng / giảm âm lượng iPhone |
 | `Ctrl + M` | Tắt / bật tiếng phát trên PC |
 | `Ctrl + U` | Bật / tắt điều khiển qua USB |
@@ -121,7 +130,22 @@ Các thao tác *Home, App Switcher, Back, Spotlight, Notification Center, Contro
 
 Tổ hợp `Ctrl` + con lăn chuột phóng to/thu nhỏ theo tỷ lệ quãng lăn (khoảng 6% mỗi khấc), nên thao tác cuộn mượt trên touchpad cũng thay đổi kích thước cửa sổ rất mượt.
 
+### Nhờ AI thao tác (Ask AI)
+
+Gõ yêu cầu vào ô **Ask AI** dưới cửa sổ, ví dụ *mở Cài đặt và cho tôi biết phiên bản iOS*. AI tự bấm trên iPhone, bạn nhìn thấy từng bước và bấm nút vuông để dừng bất cứ lúc nào.
+
+- **Dùng gói Claude hoặc gói Google của bạn, không dùng API trả tiền.** Chọn AI trong menu **Ask AI With**. Cần cài một trong hai chương trình trên PC và tự đăng nhập một lần:
+  - Claude: [Claude Code](https://claude.com/claude-code), đăng nhập bằng `claude auth login`.
+  - Gemini: [Antigravity CLI](https://antigravity.google/docs/cli/) (`winget install Google.AntigravityCLI`), đăng nhập bằng `agy login`.
+
+  PocketPane chỉ khởi động chương trình đó, không thấy tài khoản của bạn và bỏ mọi khóa API khỏi môi trường chạy. Nó tự dừng nếu Claude báo đang tính tiền ngoài gói, và tắt AI Credits của Google trong phiên của mình. Riêng khi bạn đăng nhập Antigravity bằng dự án Google Cloud (Pay As You Go), Google vẫn tính tiền dự án đó.
+- **Dùng lại yêu cầu:** phím mũi tên lên/xuống trong ô Ask AI gọi lại các yêu cầu trước. Menu **Saved AI Requests** lưu yêu cầu hay dùng để chạy lại bằng một cú bấm.
+- **Tiết kiệm:** mặc định dùng Claude Haiku. AI đọc danh sách nút dạng chữ trước, chỉ chụp màn hình khi cần. Cuộc trò chuyện tự quên sau 10 phút, mỗi yêu cầu tối đa 40 bước.
+- **Quyền:** AI chỉ có công cụ iPhone, không đọc tệp hay chạy lệnh trên PC. Nội dung màn hình iPhone được gửi cho Anthropic hoặc Google khi AI đang làm; Google có thể dùng nó để cải thiện sản phẩm, tắt bằng `/config` trong `agy` (Enable Telemetry). AI được dặn phải hỏi trước khi gửi, mua, xóa và không gõ mật khẩu, nhưng vẫn có thể nhầm: hãy nhìn khi nó làm.
+
 ### Menu chuột phải
+
+Đổi sang tiếng Việt trong **Language / Ngôn ngữ**. Cửa sổ hướng dẫn cài đặt và các hộp thoại điều khiển từ xa trên PC (kể cả câu hỏi Allow / Refuse) vẫn là tiếng Anh. Bảng dưới dùng tên tiếng Anh.
 
 | Mục menu | Tác dụng |
 |---|---|
@@ -159,6 +183,7 @@ Với iOS 27 trở lên, PocketPane lấy hình, tiếng và gửi chạm thẳn
 
 - **Chuột là ngón tay:** iPhone nhận chạm ngay khi bạn nhấn và đi theo chuột khi kéo. Kéo từ mép dưới lên để về màn hình chính, kéo lên rồi giữ để chuyển ứng dụng. Con lăn cuộn mượt. `Ctrl` + kéo là hai ngón (phóng to, thu nhỏ, xoay).
 - **PC có màn hình cảm ứng:** chạm thẳng vào hình iPhone trong cửa sổ, tối đa 5 ngón cùng lúc: chụm để phóng to, thu nhỏ, chơi game nhiều ngón.
+- **Thông báo iPhone trên PC:** khi đang kết nối, thông báo hiện băng trên iPhone cũng hiện ở góc màn hình PC, kể cả khi cửa sổ đang thu nhỏ; bấm vào để mở cửa sổ. Bật tắt bằng menu **Show iPhone Notifications on This PC**. PC chỉ có những thông báo mà iPhone hiện ra màn hình; khi iPhone khóa và đang ẩn nội dung thì chỉ có tên ứng dụng và số thông báo. Chưa trả lời được từ thông báo.
 - **Send Files to iPhone... / Get Files from iPhone...** (hoặc kéo tệp vào cửa sổ): mở một trang trên iPhone để tải tệp về hoặc gửi ảnh, tệp sang PC (`Downloads\PocketPane`). Máy khác quét mã QR để vào cùng trang. Trang dùng HTTP trong mạng nội bộ, nên chỉ dùng trên Wi-Fi bạn tin.
 - **Control iPhone from Another Device... / Control This PC from Another Device...:** quét mã QR bằng điện thoại hay máy tính khác là xem và điều khiển được iPhone, hoặc điều khiển chính PC này, ngay trong trình duyệt (Safari từ iOS 16.4, Chrome, Edge). Xem mục dưới.
 
