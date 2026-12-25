@@ -128,8 +128,9 @@ class SetupWindow(QDialog):
         self._stop = threading.Event()
 
         intro = QLabel(
-            "Controlling the iPhone with the mouse and keyboard needs a USB cable and WebDriverAgent, "
-            "a small helper app installed on the iPhone with your Apple ID. Work through the list; "
+            "Controlling the iPhone with the mouse and keyboard needs a USB cable the first time. "
+            "Up to iOS 26 it always needs the cable, and WebDriverAgent, a small helper app installed on the "
+            "iPhone with your Apple ID. Work through the list; "
             "it re-checks by itself."
         )
         intro.setWordWrap(True)

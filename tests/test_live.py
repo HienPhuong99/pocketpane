@@ -1,0 +1,265 @@
+"""The iPhone's own stream in the window, live touch, the file page and the browser remote."""
+import asyncio
+import http.client
+import json
+import os
+import ssl
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.parse
+from pathlib import Path
+from unittest import mock
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import av  # noqa: E402
+import numpy as np  # noqa: E402
+
+from iphone_mirror import control, share  # noqa: E402
+from iphone_mirror.control import live, native, usb  # noqa: E402
+from iphone_mirror.control.wda import WDAError  # noqa: E402
+from iphone_mirror.video import to_bgra  # noqa: E402
+
+
+class FakeHid:
+    def __init__(self):
+        self.sent = []
+
+    async def send_multitouch(self, contacts):
+        c = contacts[0]
+        self.sent.append((c.x / live.HID_MAX, c.y / live.HID_MAX, c.touching))
+
+
+def device(turn=0):
+    sess = native.NativeSession(udid="A", hid_idle_secs=0)
+    sess._ensure_runner()
+    sess._hid = FakeHid()
+    d = live.NativeDevice(mock.Mock(), mock.Mock(), sess)
+    d._server = mock.Mock(_display_rotation=turn, _display_size=(1320, 2868))
+    return d, sess._hid
+
+
+class TouchTest(unittest.TestCase):
+    def test_a_turned_screen_is_touched_where_the_picture_shows_it(self):
+        marked = np.zeros((40, 20), np.uint8)
+        marked[4, 15] = 1  # on the iPhone: x 15/20, y 4/40
+        for turn in (0, 90, 180, 270, -90):
+            shown = np.rot90(marked, -(turn // 90))
+            y, x = np.argwhere(shown)[0]
+            back = live.turn_back((x + 0.5) / shown.shape[1], (y + 0.5) / shown.shape[0], turn)
+            self.assertAlmostEqual(back[0], 15.5 / 20)
+            self.assertAlmostEqual(back[1], 4.5 / 40)
+
+    def test_picture_is_turned_like_the_touches(self):
+        img = np.zeros((40, 20, 3), np.uint8)
+        img[:10, 10:] = 255  # white at the top right
+        frame = av.VideoFrame.from_ndarray(img, format="rgb24")
+        out = to_bgra(frame, (40, 20), av.video.reformatter.VideoReformatter(), 90)
+        self.assertEqual(out.shape, (20, 40, 4))
+        self.assertGreater(out[15, 35, 0], 200)  # top right turned clockwise: bottom right
+        self.assertLess(out[3, 35, 0], 60)
+
+    def test_the_wheel_moves_one_finger_and_always_lifts_it(self):
+        d, hid = device()
+        self.addCleanup(d.session.close)
+        d.glide(0.5, 0.5, -0.01)
+        time.sleep(0.05)
+        self.assertEqual(hid.sent, [])  # so little would be a tap
+        for _ in range(5):
+            d.glide(0.5, 0.5, -0.12)
+        for _ in range(300):
+            if d._roll.done():
+                break
+            time.sleep(0.01)
+        moved = held = 0
+        for a, b in zip(hid.sent, hid.sent[1:]):
+            self.assertLessEqual(abs(b[1] - a[1]), 0.15 if a[2] else 1)
+            if a[2] and b[2]:
+                moved += b[1] - a[1]
+            held += not a[2]
+        self.assertFalse(hid.sent[-1][2])
+        holds = sum(not s[2] for s in hid.sent)
+        self.assertAlmostEqual(moved, -0.61 - holds * live.GLIDE_START, delta=live.GLIDE_MIN)
+        self.assertTrue(all(0.1 < y < 0.9 for _, y, _ in hid.sent))
+
+    def test_a_press_stops_the_wheel(self):
+        d, hid = device()
+        self.addCleanup(d.session.close)
+        d.glide(0.5, 0.5, -0.5)
+        time.sleep(0.04)
+        d.touch(0.2, 0.3, True)
+        self.assertFalse(hid.sent[-2][2])  # the wheel's finger is lifted first
+        self.assertEqual([round(v, 2) for v in hid.sent[-1]], [0.2, 0.3, 1])
+        time.sleep(0.05)
+        self.assertEqual(round(hid.sent[-1][0], 2), 0.2)
+
+
+class SharedStreamTest(unittest.TestCase):
+    def test_touches_use_the_stream_of_the_window_while_it_is_open(self):
+        opened = []
+
+        def service(kind):
+            def make(rsd):
+                opened.append(kind)
+                return mock.AsyncMock()
+            return make
+
+        hid = "pymobiledevice3.remote.core_device.hid_service."
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(native.config, "APP_DIR", Path(folder)), \
+                mock.patch(hid + "touch_session", service("own")), \
+                mock.patch(hid + "UniversalHIDServiceService", service("shared")):
+            sess = native.NativeSession(udid="A")
+            other = native.claim_live("B")  # another iPhone's window does not count
+            asyncio.run(sess._async_ensure_hid())
+            window = native.claim_live("A")
+            asyncio.run(sess._async_ensure_hid())
+            asyncio.run(sess._async_ensure_hid())
+            window.close()
+            asyncio.run(sess._async_ensure_hid())
+            other.close()
+        self.assertEqual(opened, ["own", "shared", "own"])
+
+
+class NativeControllerTest(unittest.TestCase):
+    def controller(self, **kw):
+        ctrl = control.Controller(**kw)
+        self.addCleanup(ctrl.wait_stopped, 5)
+        self.addCleanup(ctrl.stop)
+        return ctrl
+
+    def until(self, check):
+        for _ in range(400):
+            if check():
+                return
+            time.sleep(0.01)
+        self.fail("timed out")
+
+    def test_moves_are_merged_but_never_the_press_or_the_release(self):
+        q = control.queue.Queue()
+        touches = [("touch", 0.1, 0, "down"), ("touch", 0.2, 0, "move"), ("touch", 0.3, 0, "move"), ("touch", 0.3, 0, "up")]
+        for t in touches:
+            q.put(t)
+        held, out = control.collections.deque(), []
+        while held or not q.empty():
+            out.append(control.Controller._coalesce(q, held.popleft() if held else q.get(), held))
+        self.assertEqual(out, [touches[0], touches[2], touches[3]])
+
+    def test_finds_the_iphone_again_after_it_was_lost(self):
+        lost, devices = [], []
+
+        def native_device(on_lost):
+            lost.append(on_lost)
+            if len(lost) == 2:
+                raise usb.UsbError("out of reach")
+            d = mock.Mock(live=True)
+            d.session.over_wifi = len(lost) > 1
+            devices.append(d)
+            return d
+
+        ctrl = self.controller(native=native_device)
+        with mock.patch.object(control, "RETRY_S", 0.01), mock.patch.object(usb, "connected_udids", return_value=set()):
+            ctrl.start()
+            self.until(lambda: ctrl.state == control.READY)
+            self.assertTrue(ctrl.live)
+            lost[0]()
+            self.until(lambda: len(devices) == 2 and ctrl.state == control.READY)
+            devices[0].close.assert_called_once()
+            self.assertIn("Wi-Fi", ctrl.message)
+            ctrl.touch(0.5, 0.5, "down")
+            self.until(lambda: devices[1].touch.called)
+            ctrl.stop()
+            ctrl.wait_stopped(5)
+        devices[1].close.assert_called_once()
+        self.assertFalse(ctrl.live)
+
+    def test_an_iphone_on_the_cable_that_cannot_start_says_why(self):
+        ctrl = self.controller(native=mock.Mock(side_effect=usb.UsbError("Turn on Developer Mode")))
+        with mock.patch.object(usb, "connected_udids", return_value={"A"}):
+            ctrl.start()
+            self.until(lambda: ctrl.state == control.ERROR)
+        self.assertEqual(ctrl.message, "Turn on Developer Mode")
+
+    def test_older_iphones_still_use_webdriveragent(self):
+        ctrl = self.controller(native=lambda on_lost: None)
+        with mock.patch.object(ctrl, "_find_running", side_effect=WDAError("the old way")):
+            ctrl.start()
+            self.until(lambda: ctrl.state == control.ERROR)
+        self.assertEqual(ctrl.message, "the old way")
+
+
+class FilePageTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.inbox, self.got = Path(self.dir.name) / "in", []
+        self.share = share.FileShare(self.inbox, self.got.append)
+        self.url = urllib.parse.urlsplit(self.share.start("127.0.0.1"))
+        self.addCleanup(self.share.stop)
+
+    def ask(self, method, path, body=None):
+        c = http.client.HTTPConnection(self.url.netloc, timeout=5)
+        c.request(method, path, body)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, data, r.headers
+
+    def test_send_and_receive(self):
+        file = Path(self.dir.name) / "Ảnh <1>.txt".replace("<1>", "&1")
+        file.write_bytes(b"x" * 3_000_000)
+        self.share.offer([file, self.dir.name])  # a folder is not offered
+        status, page, _ = self.ask("GET", self.url.path)
+        self.assertEqual((status, page.count(b'href="f/')), (200, 1))
+        self.assertIn("Ảnh &amp;1.txt".encode(), page)
+        status, data, headers = self.ask("GET", self.url.path + "f/0")
+        self.assertEqual((status, data), (200, file.read_bytes()))
+        self.assertIn(urllib.parse.quote("Ảnh &1.txt"), headers["Content-Disposition"])
+        for _ in range(2):  # the same name twice: nothing is replaced
+            self.assertEqual(self.ask("POST", self.url.path + "up?name=" + urllib.parse.quote("a b.jpg"), b"photo")[0], 200)
+        for _ in range(100):
+            if len(self.got) == 2:
+                break
+            time.sleep(0.01)
+        self.assertEqual(sorted(p.name for p in self.inbox.iterdir()), ["a b (2).jpg", "a b.jpg"])
+
+    @unittest.skipUnless(sys.platform == "win32", "a mark of Windows")
+    def test_received_files_are_marked_as_from_elsewhere(self):
+        self.ask("POST", self.url.path + "up?name=game.exe", b"MZ")
+        self.assertIn("ZoneId=3", Path(f"{self.inbox / 'game.exe'}:Zone.Identifier").read_text())
+
+    def test_a_stopped_page_takes_nothing_more(self):
+        c = http.client.HTTPConnection(self.url.netloc, timeout=5)
+        self.addCleanup(c.close)
+        c.connect()
+        time.sleep(0.2)  # accepted before the end
+        self.share.stop()
+        try:  # refused before the body is read: the answer may get lost
+            c.request("POST", self.url.path + "up?name=late.txt", b"x")
+            self.assertEqual(c.getresponse().status, 404)
+        except ConnectionError:
+            pass
+        self.assertFalse(self.inbox.exists())
+
+    def test_nobody_gets_in_without_the_address_or_out_of_the_folder(self):
+        secret = Path(self.dir.name) / "secret.txt"
+        secret.write_text("no")
+        base = self.url.path
+        for path in ("/", "/x/", base[:-1], base + "f/0", base + "f/../secret.txt", base + "f/-1", base + "f/%C2%B2"):
+            self.assertEqual(self.ask("GET", path)[0], 404, path)
+        self.assertEqual(self.ask("POST", "/up?name=a", b"x")[0], 404)
+        self.ask("POST", base + "up?name=" + urllib.parse.quote("..\\..\\evil.txt"), b"x")
+        self.ask("POST", base + "up?name=" + urllib.parse.quote("CON.txt"), b"x")
+        self.assertEqual(sorted(p.name for p in Path(self.dir.name).iterdir()), ["in", "secret.txt"])
+        self.assertEqual(sorted(p.name for p in self.inbox.iterdir()), ["_.._evil.txt", "_CON.txt"])
+        for bad in ("a:b", "", ".", "nul", "x" * 400, "a\0b"):
+            self.assertRegex(share.clean_name(bad), r'^[^\x00-\x1f<>:"/\\|?*]{1,150}$')
+        self.assertEqual(share.clean_name("A\u0309nh.jpg"), "Ảnh.jpg")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,343 @@
+"""iOS 27+: the iPhone's picture, sound and touch straight over its CoreDevice tunnel, on USB or Wi-Fi.
+Nothing to start on the iPhone (no Screen Mirroring, no WebDriverAgent) once it was connected by cable.
+
+pymobiledevice3's screen server keeps the stream alive and repairs it. The window is its only viewer.
+"""
+import asyncio
+import contextlib
+import io
+import json
+import logging
+import math
+import secrets
+import time
+
+import av
+import numpy as np
+from pymobiledevice3.remote.core_device.hid_service import (
+    DIGITIZER_EDGE_BOTTOM,
+    DIGITIZER_EVENT_END,
+    DIGITIZER_EVENT_POSITION,
+    DIGITIZER_EVENT_START,
+    HID_BUTTON_STATE_DOWN,
+    HID_BUTTON_STATE_UP,
+    IndigoHIDService,
+    TouchscreenContact,
+)
+from pymobiledevice3.remote.core_device.screen_stream import (
+    ScreenStreamServer,
+    _SubState,
+)
+
+from ..video import avcc_to_annexb
+from . import usb
+from .native import HID_MAX, NativeSession, claim_live
+from .setup import NATIVE_IOS_MIN
+from .wda import WDA, WDAError
+
+log = logging.getLogger(__name__)
+# upstream writes the text that was being typed into the log when a touch or key fails
+logging.getLogger("pymobiledevice3.remote.core_device.screen_stream").addFilter(
+    lambda record: "body=" not in str(record.msg))
+
+TICK_S = 0.008  # one touch report, about what an iPhone screen sends itself
+GLIDE_EASE = 0.22  # part of the way left that the wheel's finger moves in one tick
+GLIDE_START = 0.012  # ... this much has iOS see a scroll; the list only follows what comes after it
+GLIDE_MIN = 0.025  # of the height: less than this would be a tap, not a scroll
+
+
+def turn_back(x, y, turn):
+    """A point on the picture as shown (fractions) -> on the iPhone's screen, which is always upright."""
+    return {90: (y, 1 - x), 180: (1 - x, 1 - y), 270: (1 - y, x)}.get(turn % 360, (x, y))
+
+
+class _Server(ScreenStreamServer):
+    def __init__(self, rsd, on_restart):
+        # it always listens on this PC itself: nobody gets in without this password
+        super().__init__(rsd, http_port=0, password=secrets.token_urlsafe(24))
+        self.on_restart = on_restart
+
+    async def _stop_hid(self):
+        await super()._stop_hid()
+        await self.on_restart()  # touch connections of the previous stream are dead
+
+
+class NativeDevice(WDA):
+    """The calls Controller makes to a WDA, carried out by the iPhone itself. ``screen`` (airplay.Receiver)
+    gets the picture and the sound; ``on_lost()`` is called when the iPhone is gone."""
+
+    live = True  # touch() follows the mouse; see Controller.touch
+
+    def __init__(self, screen, on_lost, session=None):
+        self.session = session or NativeSession(hid_idle_secs=0)
+        self.screen = screen
+        self.on_lost = on_lost
+        self._server = None
+        self._tasks = []
+        self._claim = None
+        self._roll = None  # task: the finger that follows the mouse wheel
+        self._left = 0.0  # how far it still has to go, fraction of the height
+        self._wheel_at = 0.0
+        self._pressed = False
+        self._edge = None  # IndigoHIDService while a finger that came up from the bottom edge is down
+        self._sps = self._crop = None
+
+    # ---- connection
+    def open(self):
+        self.session.connect()
+        try:
+            self._call(self._open(), 40)
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    async def _open(self):
+        s = self.session
+        await s._async_close_hid()
+        s.live = True  # the stream below lets touches through, they need none of their own
+        self._server = server = _Server(s._rsd, s._async_close_hid)
+        video, audio = asyncio.Queue(600), asyncio.Queue(50)
+        server._subscribers[video] = _SubState()
+        server._audio_subscribers[audio] = None
+        self.screen.live_start(s.device_name)
+        serve = asyncio.create_task(server.serve())
+        ready = asyncio.create_task(server._stream_ready.wait())
+        self._tasks = [serve, asyncio.create_task(self._video(video)), asyncio.create_task(self._audio(audio))]
+        await asyncio.wait({serve, ready}, timeout=25, return_when=asyncio.FIRST_COMPLETED)
+        ready.cancel()
+        if serve.done():
+            serve.result()  # why it could not start
+            raise WDAError("The iPhone ended the screen stream")
+        for _ in range(5):
+            self._claim = claim_live(s.udid)
+            if self._claim is not None:
+                break
+            await asyncio.sleep(0.05)  # somebody was only looking
+        serve.add_done_callback(lambda t: self._tasks and self.on_lost())  # not when close() ends it
+
+    def alive(self):
+        return bool(self._tasks) and not self._tasks[0].done()
+
+    def close(self):
+        if self._tasks:
+            with contextlib.suppress(Exception):
+                self._call(self._close(), 20)
+        if self._claim is not None:
+            self._claim.close()
+        self.session.live = False
+        self.session.close()
+        self.screen.live_stop()
+
+    async def _close(self):
+        await self._stop_roll()
+        tasks, self._tasks = self._tasks, []
+        for t in tasks:
+            t.cancel()
+        await asyncio.wait(tasks, timeout=15)  # the server tells the iPhone that nobody is watching any more
+
+    def _call(self, coro, timeout=15):
+        try:
+            return self.session._runner.call(coro, timeout=timeout)
+        except (WDAError, usb.UsbError):
+            raise
+        except Exception as e:
+            raise WDAError(str(e) or type(e).__name__) from e
+
+    # ---- picture and sound
+    async def _video(self, q):
+        while True:
+            message = await q.get()
+            if message[4] > 2:
+                continue  # 3, 4: size or orientation, read from the server below; 5: silent / back
+            data, key = avcc_to_annexb(message[5:]), message[4] != 1
+            if data is None:
+                continue
+            if key:
+                data = self._cut_padding(data)
+            if not self.screen.live_video(data, key, self._server._display_rotation % 360):
+                self._server._request_recovery_idr(reason="window")  # it can only start at a key frame
+
+    def _cut_padding(self, data):
+        """The encoder pads the picture to its block size: have the decoder cut that off again."""
+        if self._server._sps_nal != self._sps:
+            self._sps, self._crop = self._server._sps_nal, None
+            size = self._server._display_size
+            try:
+                with av.open(io.BytesIO(data), format="hevc") as f:
+                    stream = f.streams.video[0]
+                    right, bottom = (stream.width - size[0], stream.height - size[1]) if size else (0, 0)
+                    if 0 <= right < 64 and 0 <= bottom < 64 and right + bottom:
+                        self._crop = av.BitStreamFilterContext(
+                            f"hevc_metadata=crop_right={right // 2 * 2}:crop_bottom={bottom // 2 * 2}", stream)
+            except av.error.FFmpegError as e:
+                log.info("padding stays: %s", e)
+        if self._crop is not None:
+            return b"".join(bytes(p) for p in self._crop.filter(av.Packet(data)))
+        return data
+
+    async def _audio(self, q):
+        resampler = av.AudioResampler(format="s16", layout="stereo", rate=44100)
+        while True:
+            pcm = np.frombuffer(await q.get(), np.int16, offset=4)
+            frame = av.AudioFrame.from_ndarray(pcm.reshape(1, -1), format="s16", layout="stereo")
+            frame.sample_rate = 48000
+            for f in resampler.resample(frame):
+                self.screen.live_audio(f.to_ndarray().reshape(-1, 2))
+
+    # ---- touch: positions are fractions of the picture as shown
+    async def _finger(self, x, y, down):
+        turn, first, self._pressed = self._server._display_rotation, down and not self._pressed, down
+        if first and y > 0.985 and not turn:
+            # iOS takes a swipe up from the bottom (go home, switch apps) only from touches marked as such
+            self._edge = IndigoHIDService(self.session._rsd)
+            await self._edge.connect()
+        if self._edge is not None:
+            edge = self._edge
+            kind = DIGITIZER_EVENT_START if first else DIGITIZER_EVENT_POSITION if down else DIGITIZER_EVENT_END
+            try:
+                await edge.send_digitizer(x, y, kind, edge=DIGITIZER_EDGE_BOTTOM)
+            finally:
+                if not down:
+                    self._edge = None
+                    await edge.close()
+            return
+        x, y = turn_back(x, y, turn)
+        hid = await self.session._async_ensure_hid()
+        await hid.send_multitouch([TouchscreenContact(0, round(x * HID_MAX), round(y * HID_MAX), down)])
+
+    def touch(self, x, y, down):
+        async def go():
+            await self._stop_roll()
+            await self._finger(x, y, down)
+        self._call(go(), 5)
+
+    def glide(self, x, y, amount):
+        """The mouse wheel: ``amount`` of the height, > 0 moves the finger down."""
+        self._call(self._glide(x, y, amount), 5)
+
+    def stop_glide(self):
+        self._call(self._stop_roll(), 5)
+
+    async def _glide(self, x, y, amount):
+        now = time.monotonic()
+        if now - self._wheel_at > 1.0 or self._left * amount < 0:
+            self._left = 0.0  # stale, or the wheel changed direction
+        self._wheel_at = now
+        self._left += amount
+        if abs(self._left) >= GLIDE_MIN and (self._roll is None or self._roll.done()):
+            self._roll = asyncio.create_task(self._follow_wheel(min(max(x, 0.08), 0.92), y))
+            self._roll.add_done_callback(lambda t: t.cancelled() or t.exception() and log.warning(
+                "scrolling failed: %s", t.exception()))
+
+    async def _follow_wheel(self, x, y):
+        """One finger that eases after the wheel, takes a new hold at the edge, and rests before it is
+        lifted, so that the same number of notches always scrolls the same distance."""
+        while abs(self._left) >= GLIDE_MIN:
+            y = min(max(y, 0.2), 0.45) if self._left > 0 else max(min(y, 0.8), 0.55)
+            rest = pace = 0
+            try:
+                await self._finger(x, y, True)
+                y += math.copysign(GLIDE_START, self._left)
+                for _ in range(4):
+                    await self._finger(x, y, True)
+                    await asyncio.to_thread(time.sleep, TICK_S)
+                while rest < 8:
+                    await self._finger(x, y, True)
+                    await asyncio.to_thread(time.sleep, TICK_S)
+                    step = self._left * GLIDE_EASE if abs(self._left) > 0.001 else self._left
+                    # gather speed as a hand does
+                    pace = min(abs(step), abs(pace) * 1.5 + 0.004)
+                    step = pace if step > 0 else -pace
+                    if not 0.12 < y + step < 0.88:
+                        step = 0.0  # rest, lift, take a new hold
+                    y += step
+                    self._left -= step
+                    rest = rest + 1 if abs(step) < 0.0002 else 0
+            finally:
+                await self._finger(x, y, False)
+
+    async def _stop_roll(self):
+        roll, self._roll = self._roll, None
+        if roll is not None and not roll.done():
+            roll.cancel()
+            await asyncio.wait({roll})
+            self._left = 0.0
+
+    # ---- the rest of WDA's interface; Back, App Switcher, Control Center... are swipes there already
+    def window_size(self, refresh=False):
+        w, h = self._server._display_size or (1320, 2868)
+        return (h / 3, w / 3) if self._server._display_rotation % 180 else (w / 3, h / 3)
+
+    def swipe(self, x1, y1, x2, y2, duration_ms=300, hold_end_ms=0):
+        w, h = self.window_size()
+        a, b, seconds = (x1 / w, y1 / h), (x2 / w, y2 / h), duration_ms / 1000
+
+        async def go():
+            await self._stop_roll()
+            at, start = a, time.perf_counter()
+            try:
+                while (t := (time.perf_counter() - start) / seconds) < 1 + hold_end_ms / duration_ms:
+                    way = min(1.0, t) ** 1.5
+                    at = (a[0] + (b[0] - a[0]) * way, a[1] + (b[1] - a[1]) * way)
+                    await self._finger(*at, True)
+                    await asyncio.to_thread(time.sleep, TICK_S)
+            finally:
+                await self._finger(*at, False)
+        self._call(go(), 15 + seconds)
+
+    def tap(self, x, y):
+        self.long_press(x, y, 0.05)
+
+    def double_tap(self, x, y):
+        self.tap(x, y)
+        time.sleep(0.09)
+        self.tap(x, y)
+
+    def long_press(self, x, y, seconds=0.8):
+        w, h = self.window_size()
+        self.touch(x / w, y / h, True)
+        time.sleep(seconds)
+        self.touch(x / w, y / h, False)
+
+    def type_text(self, text):
+        self.session.type_text(text)
+
+    def press_button(self, name):
+        self.session.press_button({"volumeUp": "volume_up", "volumeDown": "volume_down"}.get(name, name))
+
+    def home(self):
+        self.press_button("home")
+
+    def app_switcher(self):
+        async def go():
+            async with IndigoHIDService(self.session._rsd) as button:
+                for state in (HID_BUTTON_STATE_DOWN, HID_BUTTON_STATE_UP) * 2:  # the Home button, twice
+                    await button.send_button(0x0C, 0x40, state)
+                    await asyncio.sleep(0.07)
+        self._call(go())
+
+    def control_center(self):
+        w, h = self.window_size()  # a longer way would go on to its next page
+        self.swipe(w * 0.9, 1, w * 0.9, h * 0.3, duration_ms=250)
+
+    def lock(self):
+        self.press_button("lock")
+
+    def open_url(self, url):
+        self.session.open_url(url)
+
+
+def open_device(screen, on_lost):
+    """Connect to the iPhone on USB, or else to the one that was connected before, over Wi-Fi.
+    None: there is none, or it needs WebDriverAgent (before iOS 27)."""
+    if usb.connected_udids():
+        try:
+            version = (usb.list_devices() or [{}])[0].get("ProductVersion")
+        except usb.UsbError:
+            return None  # the WebDriverAgent way explains what is wrong
+        if usb.parse_version(version) < NATIVE_IOS_MIN:
+            return None
+    elif not usb.wifi_udids():
+        return None
+    return NativeDevice(screen, on_lost).open()

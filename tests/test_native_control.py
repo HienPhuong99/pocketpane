@@ -22,6 +22,67 @@ def _make_png(w: int, h: int, color=(10, 20, 30)) -> bytes:
 
 
 class NativeHelpersTest(unittest.TestCase):
+    def test_accents_of_file_names_are_joined(self):
+        element = native.axtree.Element((1, 1, False), None, "A\u0309nh thu\u031b\u0309.jpg", "", "", "Cell", 0, True, False, None, [])
+        entry = native.element_entry(element, 440, 956)
+        self.assertTrue(native.element_contains(entry, "Ảnh thử"))
+
+    def test_open_url_hands_the_address_to_safari_itself(self):
+        service = mock.AsyncMock()
+        service.__aenter__.return_value = service
+        with mock.patch("pymobiledevice3.remote.core_device.app_service.AppServiceService", return_value=service):
+            asyncio.run(native.NativeSession(udid="A")._async_launch_url("http://10.0.0.2/x"))
+        feature, request = service.invoke.await_args.args
+        self.assertEqual(feature, "com.apple.coredevice.feature.launchapplication")
+        self.assertEqual(request["options"]["payloadURL"], {"relative": "http://10.0.0.2/x"})
+        self.assertFalse(request["options"]["terminateExisting"])  # keeps the user's tabs as they are
+
+    def test_list_apps_asks_for_all_and_leaves_out_apples_own(self):
+        found = [{"bundleIdentifier": "com.apple.mobilesafari", "name": "Safari", "isFirstParty": True},
+                 {"bundleIdentifier": "org.example.game", "name": "Game", "isFirstParty": False}]
+        service = mock.AsyncMock()
+        service.__aenter__.return_value = service
+        # as iOS 27.3 does it: nothing at all without the "default" apps
+        service.list_apps.side_effect = lambda **k: found if k["include_default_apps"] else []
+        with mock.patch("pymobiledevice3.remote.core_device.app_service.AppServiceService", return_value=service):
+            for system, names in ((False, ["Game"]), (True, ["Game", "Safari"])):
+                apps = asyncio.run(native.NativeSession(udid="A")._async_list_apps(system))
+                self.assertEqual([a["name"] for a in apps], names)
+
+    def test_a_hung_accessibility_service_is_started_again(self):
+        """Ended only when it answers nobody: another program of the PC may be reading through it."""
+        tree, service = mock.AsyncMock(closed=False), mock.AsyncMock()
+        tree.frontmost_app.return_value, tree.walk.return_value = (1, 1, True), ([mock.Mock(ref=(1, 1, True))] * 2, None)
+        path = "file:///System/Library/PrivateFrameworks/AccessibilityAudit.framework/Support/axauditd"
+        service.list_processes.return_value = [{"processIdentifier": 7, "executableURL": {"relative": path}},
+                                               {"processIdentifier": 8, "executableURL": {"relative": "file:///usr/libexec/SpringBoard"}}]
+        service.__aenter__.return_value = service
+        for error, ended in ((native.axtree.NoAnswer("x"), [mock.call(7, 9)]), (native.axtree.AXTreeError("closed"), [])):
+            service.send_signal_to_process.reset_mock()
+            with mock.patch("pymobiledevice3.remote.core_device.app_service.AppServiceService", return_value=service), \
+                    mock.patch.object(native.axtree.AXTree, "open", mock.AsyncMock(side_effect=[error, tree])), \
+                    mock.patch.object(native.axtree, "place"):
+                elements, _ = asyncio.run(native.NativeSession(udid="A")._async_read_screen(1.0))
+            self.assertEqual((len(elements) >= 2, service.send_signal_to_process.mock_calls), (True, ended))
+
+    def test_a_touch_outside_the_screen_is_refused(self):
+        sizes = {False: (430, 932), True: (932, 430)}  # turned since the size was last read
+        self.assertEqual(native.require_on_screen(430, 0, lambda refresh: sizes[False]), (430, 932))
+        self.assertEqual(native.require_on_screen(800, 200, sizes.get), (932, 430))
+        for x, y in ((5000, 10), (-1, 10), (10, 933)):
+            with self.assertRaisesRegex(ValueError, "outside the screen"):
+                native.require_on_screen(x, y, sizes.get)
+        from iphone_mirror.control.backend import WdaBackendSession
+
+        for sess in (native.NativeSession(udid="A"), WdaBackendSession()):
+            sess.connect, sess._ensure_point_size, sess._runner, sess._wda = mock.Mock(), lambda refresh=False: (430, 932), mock.Mock(), mock.Mock()
+            sess._wda.window_size.return_value = (430, 932)
+            for touch in (lambda: sess.tap(5000, 10), lambda: sess.long_press(10, -5), lambda: sess.swipe(10, 2000, 10, 10)):
+                with self.assertRaises(ValueError):
+                    touch()
+            sess._runner.call.assert_not_called()
+            self.assertEqual([c[0] for c in sess._wda.method_calls if c[0] != "window_size"], [])
+
     def test_infer_screen_points_known_and_fallback(self):
         self.assertEqual(native.infer_screen_points(1290, 2796, "iPhone16,2"), (430, 932, 3.0))
         self.assertEqual(native.infer_screen_points(2796, 1290, "iPhone16,2"), (932, 430, 3.0))
@@ -106,8 +167,8 @@ class NativeSessionMockTest(unittest.TestCase):
                 async def multi_tap(self, positions, hold=0.05):
                     events.append(("multi_tap", positions, round(hold, 2)))
 
-                async def multi_drag(self, paths, steps=30, duration=0.6):
-                    events.append(("multi_drag", paths, steps, round(duration, 2)))
+                async def send_multitouch(self, contacts):
+                    events.append(("touch", *contacts[0]))
 
                 async def create_keyboard_service(self):
                     events.append(("create_kb",))
@@ -147,35 +208,22 @@ class NativeSessionMockTest(unittest.TestCase):
             with mock.patch.dict(sys.modules, {"pymobiledevice3.remote.core_device.pasteboard_service": fake_pb_mod}):
                 sess.tap(215, 466, count=2)
                 sess.long_press(100, 100, seconds=1.2)
-                sess.swipe(50, 500, 50, 200, duration=0.4, steps=10)
+                sess.swipe(50, 500, 50, 200, duration=0.4)
                 sess.type_text("Xin chào\n")
 
             self.assertTrue(any(e[0] == "multi_tap" and e[1] == [(32768, 32768)] for e in events))
             self.assertTrue(any(e[0] == "multi_tap" and e[2] == 1.2 for e in events))
-            self.assertTrue(any(e[0] == "multi_drag" for e in events))
+            ys = [e[3] for e in events if e[0] == "touch"]
+            self.assertEqual((ys[0], ys[-1]), (native.pt_to_hid(50, 500, 430, 932)[1], native.pt_to_hid(50, 200, 430, 932)[1]))
+            self.assertEqual(ys, sorted(ys, reverse=True))
+            self.assertGreater(len(ys), 20)  # smooth
+            self.assertGreater(ys[-4] - ys[-3], ys[1] - ys[2])  # a flick is fastest when the finger lifts
+            self.assertEqual([e[4] for e in events if e[0] == "touch"], [True] * (len(ys) - 1) + [False])
             # Clipboard set to Vietnamese text then restored to OLD_CLIP
             self.assertEqual(pb_log, ["Xin chào", "OLD_CLIP"])
             # Cmd+V followed by release and Enter
             self.assertIn(("send_keyboard", 42, (227, 25)), events)
             self.assertIn(("send_keyboard", 42, (40,)), events)
-        finally:
-            sess.close()
-
-    def test_list_elements_closes_hid_first(self):
-        sess = self._make_fake_session()
-        try:
-            order = []
-            sess._hid = object()
-            sess.close_hid = lambda: order.append("close_hid")
-
-            async def fake_list(filter_text, limit, timeout):
-                order.append("list_ax")
-                return [{"label": "Settings", "point": [100, 200]}]
-
-            sess._async_list_elements = fake_list
-            res = sess.list_elements()
-            self.assertEqual(order, ["close_hid", "list_ax"])
-            self.assertEqual(res[0]["label"], "Settings")
         finally:
             sess.close()
 

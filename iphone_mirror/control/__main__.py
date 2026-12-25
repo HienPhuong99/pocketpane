@@ -82,7 +82,7 @@ def _first_device():
 
 # ---------------------------------------------------------------------- doctor
 def _check_usb():
-    """The USB chain (control/setup.py); stops at the first failure. Returns True if every check passed."""
+    """The USB chain (control/setup.py); stops at the first failure."""
     r = setup.check()
     addr = usb.usbmuxd_address()
     where = f"{addr[0]}:{addr[1]}" if isinstance(addr, tuple) else addr
@@ -118,6 +118,10 @@ def _check_usb():
                 msg, advice = "Developer Mode is off", usb.MSG_DEV_MODE
             else:
                 msg, advice = "Could not read the Developer Mode status", st.detail
+        elif st.key in ("wda", "signature") and st.state == setup.SKIP:
+            if st.key == "signature":
+                continue
+            msg, advice = "WebDriverAgent is not needed: this iPhone is controlled directly", None
         elif st.key == "wda":
             if good:
                 msg, advice = f"WebDriverAgent is installed ({st.detail})", None
@@ -130,9 +134,9 @@ def _check_usb():
             advice = usb.MSG_EXPIRED if st.state == setup.FAIL else st.how if st.state == setup.WARN else None
         {setup.OK: ok, setup.SKIP: ok, setup.WARN: warn, setup.FAIL: fail}[st.state](msg, advice)
         if st.state == setup.FAIL:
-            return False
-    note("The Developer Disk Image is mounted automatically by 'start' (needs Internet the first time).")
-    return r.ready
+            return r
+    note("The Developer Disk Image is mounted automatically when control starts (needs Internet the first time).")
+    return r
 
 
 def _check_wda(url):
@@ -152,15 +156,17 @@ def _check_wda(url):
 def cmd_doctor(args):
     say("PocketPane: checking USB control")
     say()
-    usb_ok = _check_usb()
-    urls = [DEFAULT_URL]
+    report = _check_usb()
+    usb_ok = report.ready
+    direct = report.step("wda").state == setup.SKIP
+    urls = [] if direct else [DEFAULT_URL]
     if args.ip:
         ip = args.ip if ":" in args.ip else f"{args.ip}:{usb.WDA_PORT}"
         urls.append(ip if ip.startswith("http://") else f"http://{ip}")
     wda_ok = [_check_wda(u) for u in urls]
     say()
     if usb_ok:
-        say("Result: USB control is ready. Turn on control in the app, or run: " + f"{MODULE} start")
+        say("Result: control is ready. Turn it on in the app" + ("." if direct else f", or run: {MODULE} start"))
         return 0
     if any(wda_ok):
         say("Result: the USB setup has a problem (see [FAIL] above), but WebDriverAgent is reachable,")

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QInputDialog
 
 from . import autostart, license, net
 from .config import APP_DIR, APP_NAME, LOG_FILE, SETTINGS_FILE, Settings, migrate_old_settings
-from .control import OFF, Controller
+from .control import OFF, Controller, usb
 from .ui import Bridge, PhoneWindow
 
 INSTANCE_KEY = "PocketPane-single-instance"
@@ -103,7 +103,13 @@ def main():
     )
     bridge = Bridge()
     # Controller.on_state runs on the control thread: hand it to the GUI thread via a queued signal
-    ctrl = Controller(on_state=lambda state, message: bridge.control.emit(state, message))
+    def native(on_lost):
+        from .control.live import open_device  # here: it loads most of pymobiledevice3
+
+        return open_device(win.rx, on_lost)
+
+    ctrl = Controller(on_state=lambda state, message: bridge.control.emit(state, message),
+                      native=None if args.local else native)
     win = PhoneWindow(settings, None, ctrl)
     bridge.frame.connect(win.on_frame)
     bridge.event.connect(win.on_event)
@@ -123,8 +129,8 @@ def main():
     win._update_target()
     win._update_visible()
     rx.start()
-    if args.control:
-        ctrl.start()
+    if args.control or (not args.local and settings.get("auto_connect", True) and usb.wifi_udids()):
+        ctrl.start()  # an iPhone that was connected before is found again by itself
     if args.record:
         win._toggle_recording()
     if args.grab:
@@ -142,12 +148,15 @@ def main():
         QTimer.singleShot(int(args.quit_after * 1000), app.quit)
     code = app.exec()
     settings.save()
+    win.remote.stop(wait=True)
     try:
         bridge.control.disconnect(win.on_control)  # the window is going away
     except (RuntimeError, TypeError):
         pass
     if ctrl.state != OFF:
         ctrl.stop()
+        ctrl.wait_stopped(8)
+    win.files.stop()
     rx.stop()
     logging.info("exit")
     return code

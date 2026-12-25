@@ -130,10 +130,10 @@ _job_lock = threading.Lock()
 
 def _tie_to_job(proc):
     """Windows: put the child in a kill-on-close job object owned by this process, so the
-    background pymobiledevice3 processes never outlive a crashed or killed app."""
+    background pymobiledevice3 processes never outlive a crashed or killed app. True if that worked."""
     global _job
     if sys.platform != "win32":
-        return
+        return False
     try:
         import ctypes
         from ctypes import wintypes
@@ -171,17 +171,19 @@ def _tie_to_job(proc):
 
                 job = k32.CreateJobObjectW(None, None)
                 if not job:
-                    return
+                    return False
                 info = Extended()
                 info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
                 if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
                     k32.CloseHandle(job)
-                    return
+                    return False
                 _job = job  # never closed: it lives as long as this process
-        if not k32.AssignProcessToJobObject(_job, int(proc._handle)):
-            log.debug("AssignProcessToJobObject failed: %s", ctypes.get_last_error())
+        if k32.AssignProcessToJobObject(_job, int(proc._handle)):
+            return True
+        log.debug("AssignProcessToJobObject failed: %s", ctypes.get_last_error())
     except Exception as e:  # best effort only
         log.debug("could not tie child process to a job: %s", e)
+    return False
 
 
 def _popen(args, **kw):
@@ -312,6 +314,30 @@ def list_devices(cancel=None):
     if hint:
         raise UsbError(hint)
     raise UsbError("Could not list the USB devices:\n" + _tail(err, 6))
+
+
+def connected_udids():
+    """UDIDs on USB right now. Unlike list_devices this starts no process: it takes about a millisecond."""
+    import asyncio
+
+    from pymobiledevice3.usbmux import list_devices as muxed
+
+    try:
+        return {d.serial for d in asyncio.run(muxed()) if d.connection_type == "USB"}
+    except Exception as e:
+        log.debug("usbmux: %s", e)
+        return set()
+
+
+def wifi_udids():
+    """UDIDs of the iPhones this PC may control over Wi-Fi (they were connected by cable before)."""
+    from pymobiledevice3.pair_records import iter_remote_paired_identifiers
+
+    try:
+        return set(iter_remote_paired_identifiers())
+    except OSError as e:
+        log.debug("pairing records: %s", e)
+        return set()
 
 
 def developer_mode_enabled(udid, cancel=None):

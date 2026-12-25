@@ -20,12 +20,12 @@ from .native import (
     element_contains,
     match_element,
     process_screenshot_png,
+    require_on_screen,
 )
 from .wda import WDA, WDAError
 
 log = logging.getLogger(__name__)
 
-NATIVE_IOS_MIN = (27, 0)
 MAX_BATCH_STEPS = 20
 _BATCH_ACTIONS = {  # action -> parameters it cannot do without
     "sleep": (),
@@ -233,6 +233,7 @@ class WdaBackendSession:
         count = max(1, min(10, int(count)))
         with self._lock:
             self.connect()
+            require_on_screen(x, y, self._wda.window_size)
             if count == 2:
                 self._wda.double_tap(x, y)
             else:
@@ -247,6 +248,7 @@ class WdaBackendSession:
         hold_ms = round(hold * 1000)
         with self._lock:
             self.connect()
+            require_on_screen(x, y, self._wda.window_size)
             self._wda.long_press(x, y, hold_ms=hold_ms)
             return {"ok": True, "x": x, "y": y, "seconds": hold}
 
@@ -254,6 +256,7 @@ class WdaBackendSession:
         dur = max(0.05, min(5.0, _require_finite(duration, "duration")))
         with self._lock:
             self.connect()
+            require_on_screen(x1, y1, self._wda.window_size)  # the end may lie outside
             self._wda.swipe(x1, y1, x2, y2, duration_ms=max(20, round(dur * 1000)))
             return {"ok": True, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": dur}
 
@@ -470,16 +473,33 @@ class DeviceManager:
     def _active_udid(self) -> str | None:
         return self.selected_udid or (self._session.udid if self._session is not None else None)
 
+    def _wireless_udid(self) -> str | None:
+        """The iPhone to look for over Wi-Fi when none is on USB."""
+        paired = usb.wifi_udids()
+        if self.selected_udid:
+            return self.selected_udid if self.selected_udid in paired else None
+        return next(iter(paired)) if len(paired) == 1 else None
+
     def _wanted_backend(self, ios_version: str | None) -> str:
         mode = (self.backend_override or os.environ.get("POCKETPANE_IOS_BACKEND") or "auto").strip().lower()
         if mode in ("native", "wda"):
             return mode
-        if usb.parse_version(ios_version) >= NATIVE_IOS_MIN:
+        if usb.parse_version(ios_version) >= setup.NATIVE_IOS_MIN:
             return "native"
         return "wda"
 
     def list_devices(self) -> dict[str, Any]:
-        """List USB-connected iOS devices and whether usbmuxd is reachable."""
+        """List the iPhones on USB, and those that were connected before and may answer over Wi-Fi."""
+        listing = self._list_usb_devices()
+        known = {d["udid"] for d in listing["devices"]}
+        listing["devices"] += [
+            {"udid": u, "connection": "wifi", "recommended_backend": "native",
+             "note": "Not on USB. Control works if it is awake and on the same Wi-Fi network."}
+            for u in sorted(usb.wifi_udids() - known)
+        ]
+        return listing
+
+    def _list_usb_devices(self) -> dict[str, Any]:
         active_udid = self._active_udid()
         reachable = usb.usbmuxd_reachable()
         if not reachable:
@@ -508,6 +528,7 @@ class DeviceManager:
                 "name": dev.get("DeviceName") or "iPhone",
                 "model": dev.get("ProductType") or "",
                 "ios_version": ios_ver,
+                "connection": "usb",
                 "recommended_backend": self._wanted_backend(ios_ver),
             })
         return {
@@ -525,7 +546,7 @@ class DeviceManager:
             listing = self.list_devices()
             match = next((d for d in listing["devices"] if d["udid"] == udid), None)
             if match is None:
-                raise usb.UsbError(f"iPhone with UDID {udid} not found on USB.")
+                raise usb.UsbError(f"iPhone with UDID {udid} is neither on USB nor known from before.")
             if self.selected_udid != udid:
                 self.close()
                 self.selected_udid = udid
@@ -533,36 +554,27 @@ class DeviceManager:
 
     def doctor(self) -> dict[str, Any]:
         """Run USB diagnostics and explain native iOS 27+ vs WDA readiness."""
-        rep = setup.check(udid=self._active_udid())
+        rep = setup.check(udid=self._active_udid(), needs_wda=lambda version: self._wanted_backend(version) == "wda")
+        if not rep.device and self._wireless_udid():
+            try:
+                return {**self.get_session().status(), "steps": [], "note": "Connected over Wi-Fi; no cable needed."}
+            except usb.UsbError as exc:
+                wifi_problem = str(exc)
+        else:
+            wifi_problem = None
         ios_ver = str((rep.device or {}).get("ProductVersion") or "")
         ios_tuple = usb.parse_version(ios_ver)
-        native_eligible = ios_tuple >= NATIVE_IOS_MIN
+        native_eligible = ios_tuple >= setup.NATIVE_IOS_MIN
         backend_kind = self._wanted_backend(ios_ver) if rep.device else "auto"
-        native_mode = bool(rep.device and backend_kind == "native")
-        prereq_failed = any(
-            st.state == setup.FAIL for st in rep.steps if st.key in ("pmd3", "usbmuxd", "device", "dev_mode")
-        )
-        steps = []
-        for st in rep.steps:
-            state = st.state
-            detail = st.detail
-            how = st.how if state in (setup.FAIL, setup.WARN) else ""
-            if native_mode and not prereq_failed and st.key in ("wda", "signature"):
-                state = setup.SKIP
-                detail = "Not needed for native iOS 27+ CoreDevice control."
-                how = ""
-            steps.append({
-                "key": st.key,
-                "title": st.title,
-                "state": state,
-                "detail": detail,
-                "how": how,
-            })
-        ready = bool(rep.device) and all(
-            st["state"] in (setup.OK, setup.WARN, setup.SKIP) for st in steps if st["key"] != "start"
-        )
+        steps = [{
+            "key": st.key,
+            "title": st.title,
+            "state": st.state,
+            "detail": st.detail,
+            "how": st.how if st.state in (setup.FAIL, setup.WARN) else "",
+        } for st in rep.steps]
         return {
-            "ready": ready,
+            "ready": bool(rep.device) and rep.ready,
             "usbmuxd_reachable": usb.usbmuxd_reachable(),
             "device": rep.device,
             "udid": rep.udid,
@@ -575,16 +587,32 @@ class DeviceManager:
                 else "iOS 27+ uses native CoreDevice control (no WDA needed); iOS 17-26 uses WebDriverAgent."
             ),
             "steps": steps,
+            **({"wifi": wifi_problem} if wifi_problem else {}),
         }
 
     def get_session(self) -> NativeSession | WdaBackendSession:
         """Return (and lazily open) the active control session for the selected device."""
         with self._lock:
-            devices = usb.list_devices()
+            active = self._session.udid if self._session is not None else None
+            if active and self.selected_udid in (None, active) and (
+                active in usb.connected_udids() or (self._session_kind == "native" and active in usb.wifi_udids())
+            ):
+                self._session.connect()  # again, if the connection was lost
+                return self._session
+            problem = usb.MSG_NO_DEVICE
+            try:
+                devices = usb.list_devices()
+            except usb.UsbError as exc:
+                devices, problem = [], str(exc)
             if not devices:
-                if self._session is not None:
-                    self.close()
-                raise usb.UsbError(usb.MSG_NO_DEVICE)
+                self.close()
+                wireless = self._wireless_udid()
+                if wireless is None:
+                    raise usb.UsbError(problem)
+                sess = NativeSession(udid=wireless)
+                sess.connect()
+                self._session, self._session_kind = sess, "native"
+                return sess
 
             target = None
             if self.selected_udid:

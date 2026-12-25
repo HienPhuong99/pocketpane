@@ -4,4 +4,6 @@ av
 PySide6-Essentials
 numpy
 sounddevice
-pymobiledevice3>=11.50
+pymobiledevice3>=11.83,<12
+segno
+wsproto

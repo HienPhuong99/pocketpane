@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<title>PocketPane</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#111">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="stylesheet" href="app.css">
+<div id="app">
+ <div id="stage"><canvas id="screen" hidden role="img" aria-label="Màn hình"></canvas>
+  <svg id="cursor" width="20" height="28" viewBox="0 0 20 28" aria-hidden="true"><path d="M1 1v21l5-5 4 9 4-2-4-8h7z" fill="#fff" stroke="#000" stroke-width="1.5"/></svg>
+  <div id="ring"></div><div id="note" role="status">Đang kết nối…</div></div>
+ <div id="bar" role="toolbar" aria-label="Phím" hidden></div>
+ <form id="ask" hidden><p id="words"></p><b id="code"></b><input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" aria-label="Mã PIN"><button id="go">Tiếp tục</button></form>
+</div>
+<textarea id="text" aria-label="Gõ chữ" autocapitalize="off" autocomplete="off" spellcheck="false" enterkeyhint="enter" tabindex="-1"></textarea>
+<script src="app.js"></script>
+</html>

@@ -124,7 +124,7 @@ Tổ hợp `Ctrl` + con lăn chuột phóng to/thu nhỏ theo tỷ lệ quãng l
 
 | Mục menu | Tác dụng |
 |---|---|
-| `Control iPhone (USB)` | Bật hoặc tắt điều khiển iPhone (dạng đánh dấu chọn) |
+| `Control iPhone` | Bật hoặc tắt điều khiển iPhone (dạng đánh dấu chọn) |
 | `Set Up iPhone Control...` | Mở cửa sổ hướng dẫn và kiểm tra từng bước thiết lập điều khiển USB (xem bên dưới) |
 | `Home`, `App Switcher`, `Back`, `Spotlight`, `Notification Center`, `Control Center`, `Lock Screen` | Gửi thao tác tương ứng sang iPhone (khi đang bật điều khiển) |
 | `Volume Up` / `Volume Down` | Tăng / giảm âm lượng iPhone |
@@ -149,7 +149,38 @@ Tổ hợp `Ctrl` + con lăn chuột phóng to/thu nhỏ theo tỷ lệ quãng l
 
 Nếu bộ điều khiển gặp lỗi, ứng dụng sẽ hiển thị hộp thoại thông báo không chặn giao diện mang tiêu đề **"iPhone control"** kèm nội dung chi tiết, đồng thời cập nhật trạng thái trên thanh công cụ phía trên.
 
-## Điều khiển qua USB (tùy chọn)
+## iOS 27 trở lên: hình, tiếng và điều khiển trực tiếp
+
+Với iOS 27 trở lên, PocketPane lấy hình, tiếng và gửi chạm thẳng tới iPhone. Không cần WebDriverAgent, không cần bật Phản chiếu màn hình.
+
+1. **Lần đầu:** cắm cáp USB, bấm **Tin cậy** và bật **Chế độ nhà phát triển** trên iPhone (đã cài Apple Devices trên PC), rồi nhấn `Ctrl + U`. PocketPane tự ghi nhớ iPhone này.
+2. **Từ lần sau:** không cần cáp. Mở PocketPane khi iPhone đang thức và cùng Wi-Fi, cửa sổ tự nối. Rút cáp hay rời Wi-Fi rồi quay lại thì cửa sổ cũng tự nối lại. Không nối được qua Wi-Fi thì cắm cáp lại một lần: iPhone có thể đã quên máy này, PocketPane sẽ tự ghép lại. Tắt bằng menu **Connect to My iPhone by Itself**.
+
+- **Chuột là ngón tay:** iPhone nhận chạm ngay khi bạn nhấn và đi theo chuột khi kéo. Kéo từ mép dưới lên để về màn hình chính, kéo lên rồi giữ để chuyển ứng dụng. Con lăn cuộn mượt.
+- **Send Files to iPhone... / Get Files from iPhone...** (hoặc kéo tệp vào cửa sổ): mở một trang trên iPhone để tải tệp về hoặc gửi ảnh, tệp sang PC (`Downloads\PocketPane`). Máy khác quét mã QR để vào cùng trang. Trang dùng HTTP trong mạng nội bộ, nên chỉ dùng trên Wi-Fi bạn tin.
+- **Control iPhone from Another Device... / Control This PC from Another Device...:** quét mã QR bằng điện thoại hay máy tính khác là xem và điều khiển được iPhone, hoặc điều khiển chính PC này, ngay trong trình duyệt (Safari từ iOS 16.4, Chrome, Edge). Xem mục dưới.
+
+### Điều khiển từ thiết bị khác
+
+| Cách nối | Khi nào dùng | Cần biết |
+|---|---|---|
+| **From anywhere, over the Internet** | Hai máy ở hai mạng khác nhau | Đi qua đường hầm miễn phí của Cloudflare (trycloudflare.com), theo điều khoản của họ, không cam kết luôn hoạt động. Lần đầu PocketPane tải `cloudflared` (56 MB) từ GitHub của Cloudflare và kiểm tra đúng tệp trước mỗi lần chạy |
+| **On the same Wi-Fi** | Hai máy cùng mạng | Độ trễ thấp nhất, dữ liệu không ra ngoài. Trình duyệt cảnh báo chứng chỉ một lần vì chứng chỉ do PC tự tạo |
+
+- **Cho phép:** mỗi mã QR chỉ cho một thiết bị vào, trong 10 phút. PC hiện hộp hỏi kèm số 4 chữ số; chỉ bấm **Allow** khi số đó giống số trên thiết bị kia. Không ai xem hay chạm được gì trước khi bạn bấm.
+- **Khi bạn vắng nhà:** chọn *I will not be at this PC* để dùng mã PIN 6 số thay cho hộp hỏi. Sai 5 lần thì phiên tự kết thúc. PC phải đang thức.
+- **Đang bị điều khiển:** PC luôn hiện thanh đỏ ở mép trên. Bấm **End** hoặc **Ctrl+Alt+End** là ngắt ngay.
+- **Điều khiển PC bằng ngón tay:** chạm = nhấp; giữ hoặc chạm hai ngón = chuột phải; vuốt = cuộn; chạm rồi kéo ngay = kéo thả; chụm = phóng to. Nút **Bàn di** đổi sang kiểu bàn di chuột.
+- **Mã hóa:** hình và thao tác được mã hóa riêng giữa PC và trình duyệt. Tuy vậy trang web được gửi qua Cloudflare, nên bạn vẫn phải tin rằng họ không sửa trang.
+- **Chưa làm được:** nghe tiếng; điều khiển màn hình khóa, hộp hỏi quyền quản trị (UAC) và cửa sổ chạy bằng quyền quản trị (gồm Task Manager); chọn màn hình thứ hai.
+
+**Máy ảnh và micro của iPhone:** khi PocketPane đang điều khiển, iOS không cho ứng dụng nào trên iPhone dùng máy ảnh (Camera, Zalo... chỉ hiện màn hình đen). Đây là quy định của iOS. Cần quét mã hay chụp ảnh thì tắt điều khiển (**Ctrl+U**). Ngược lại, khi máy ảnh hoặc micro đang được dùng thì PocketPane không nối vào được.
+
+**Đừng đặt iPhone lên máy tính xách tay:** nam châm MagSafe có thể làm máy tưởng nắp đã đóng rồi đi ngủ, và mọi kết nối bị ngắt. PocketPane tự nối lại khi máy thức dậy.
+
+Truyền hình liên tục làm iPhone nóng hơn và tốn pin hơn bình thường.
+
+## Điều khiển qua USB (iOS 26 trở xuống)
 
 Giao thức AirPlay chỉ truyền hình ảnh và âm thanh. Để gửi thao tác chạm và phím bấm ngược về điện thoại, PocketPane giao tiếp với [WebDriverAgent](https://github.com/appium/WebDriverAgent) (WDA) — máy chủ tự động hóa mã nguồn mở của Appium xây dựng trên XCUITest của Apple, chạy như một ứng dụng nhỏ trên iPhone. PocketPane khởi chạy WDA qua cáp USB bằng [pymobiledevice3](https://github.com/doronz88/pymobiledevice3). Bạn không cần máy Mac, và với iOS 17.4 trở lên (cũng như iOS 16 trở xuống) cũng không cần quyền Quản trị viên (Administrator). Riêng iOS 17.0 – 17.3 bắt buộc phải có quyền Administrator: hãy cập nhật iOS, hoặc chạy `pymobiledevice3 remote tunneld` dưới quyền Administrator trước khi bật điều khiển.
 
@@ -181,7 +212,7 @@ Nếu muốn thao tác thủ công bằng dòng lệnh, hãy mở Terminal (Comm
    ```
 
    và xử lý các mục còn báo lỗi cho đến khi tất cả đều đạt.
-7. **Bật điều khiển.** Trong cửa sổ PocketPane, nhấn **Ctrl + U**, bấm vào biểu tượng bàn tay trên thanh công cụ, hoặc nhấp chuột phải > **Control iPhone (USB)**. Nút bấm sẽ nhấp nháy màu cam trong lúc khởi động WDA (lần đầu tiên sẽ tải và gắn thêm Developer Disk Image nên có thể mất khoảng một phút) và chuyển sang màu xanh lá khi sẵn sàng.
+7. **Bật điều khiển.** Trong cửa sổ PocketPane, nhấn **Ctrl + U**, bấm vào biểu tượng bàn tay trên thanh công cụ, hoặc nhấp chuột phải > **Control iPhone**. Nút bấm sẽ nhấp nháy màu cam trong lúc khởi động WDA (lần đầu tiên sẽ tải và gắn thêm Developer Disk Image nên có thể mất khoảng một phút) và chuyển sang màu xanh lá khi sẵn sàng.
 
 WebDriverAgent lắng nghe trên cổng `8100` của iPhone, có thể truy cập được qua cả Wi-Fi lẫn đường truyền chuyển tiếp USB (USB forward). Khi bạn bật điều khiển, ứng dụng sẽ ưu tiên tìm phiên WDA đang chạy sẵn (qua cả USB forward lẫn địa chỉ Wi-Fi của iPhone), và chỉ khởi chạy phiên mới qua USB nếu chưa có. Nhờ vậy, khi WDA đã chạy, dữ liệu điều khiển có thể đi qua Wi-Fi. Tuy nhiên bạn vẫn nên giữ cáp cắm trong quá trình sử dụng, vì vòng đời của WDA gắn liền với phiên XCUITest đã khởi chạy nó — rút cáp thường sẽ làm kết thúc phiên này.
 
@@ -224,7 +255,7 @@ Kiểm tra xem mục **Sound** trong menu chuột phải đã được tích ch�
 
 **Không bật được điều khiển hoặc điều khiển ngừng hoạt động**
 
-- Chạy lệnh `control.bat doctor` (hoặc mở **Set Up iPhone Control...**, xem mục [Điều khiển qua USB](#điều-khiển-qua-usb-tùy-chọn)) và khắc phục theo hướng dẫn. Hộp thoại lỗi "iPhone control" cũng hiển thị thông báo tương tự.
+- Chạy lệnh `control.bat doctor` (hoặc mở **Set Up iPhone Control...**, xem mục [Điều khiển qua USB](#điều-khiển-qua-usb-ios-26-trở-xuống)) và khắc phục theo hướng dẫn. Hộp thoại lỗi "iPhone control" cũng hiển thị thông báo tương tự.
 - Chữ ký bằng Apple ID miễn phí sẽ hết hạn sau 7 ngày: nếu WDA đột ngột không thể khởi chạy, hãy cài đặt lại `WebDriverAgentRunner.ipa` bằng Sideloadly.
 - Nếu điện thoại báo "Untrusted Developer" (Nhà phát triển chưa được tin cậy): hãy vào *Settings > General > VPN & Device Management* để bấm **Trust**.
 - Các file nhật ký nằm tại `%LOCALAPPDATA%\PocketPane\*.log`: gồm `pocketpane.log` cho ứng dụng chính và `wda_runner.log` / `wda_forward.log` cho các tiến trình WebDriverAgent.
@@ -233,7 +264,7 @@ Kiểm tra xem mục **Sound** trong menu chuột phải đã được tích ch�
 
 - **Không phản chiếu được nội dung có bảo vệ bản quyền (DRM).** Các ứng dụng sử dụng DRM (như Netflix, Apple TV,...) sẽ hiển thị màn hình đen. Đây là cơ chế chặn từ phía iPhone chứ không phải do phần mềm nhận.
 - **Độ phân giải.** Mặc định ứng dụng yêu cầu luồng hình cao 1080 pixel từ iPhone. Để thử hình ảnh sắc nét hơn, bạn có thể chọn trong menu *Stream Quality* hoặc thoát ứng dụng, đặt `"height": 1440` trong `%LOCALAPPDATA%\PocketPane\settings.json` rồi mở lại. Nếu iPhone không kết nối được ở mức này, hãy đưa về lại `1080`.
-- **Độ trễ điều khiển.** Mỗi thao tác điều khiển là một truy vấn HTTP gửi tới WebDriverAgent nên sẽ có độ trễ khoảng 100–200 ms trước khi iPhone phản hồi. Cú nhấp chuột đơn cũng chờ thêm khoảng 0,2 giây để phân biệt với nhấp đúp.
+- **Độ trễ điều khiển (iOS 26 trở xuống).** Mỗi thao tác điều khiển là một truy vấn HTTP gửi tới WebDriverAgent nên sẽ có độ trễ khoảng 100–200 ms trước khi iPhone phản hồi. Cú nhấp chuột đơn cũng chờ thêm khoảng 0,2 giây để phân biệt với nhấp đúp.
 - **Không hỗ trợ kéo theo thời gian thực (live drag).** Cử chỉ vuốt chỉ được gửi đi sau khi bạn nhả nút chuột, do đó bạn không thể vừa kéo một biểu tượng vừa nhìn nó di chuyển theo con trỏ chuột, hoặc dùng để vẽ tay trực tiếp.
 - **Điều khiển cần bước thiết lập ban đầu.** Yêu cầu cắm cáp USB, bật Developer Mode và cài đặt WDA qua Sideloadly (cần ký lại mỗi 7 ngày nếu dùng Apple ID miễn phí).
 
