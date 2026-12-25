@@ -190,10 +190,11 @@ class WDA:
         return self.size
 
     # ------------------------------------------------------------------ gestures (points)
-    def _pointer(self, steps):
+    def _pointer(self, *fingers):
         body = {
             "actions": [
-                {"type": "pointer", "id": "finger1", "parameters": {"pointerType": "touch"}, "actions": steps}
+                {"type": "pointer", "id": f"finger{i}", "parameters": {"pointerType": "touch"}, "actions": steps}
+                for i, steps in enumerate(fingers, 1)
             ]
         }
         self._session("POST", "/actions", body, timeout=30)
@@ -231,6 +232,14 @@ class WDA:
     def swipe(self, x1, y1, x2, y2, duration_ms=250, hold_end_ms=0):
         """Drag from (x1, y1) to (x2, y2). hold_end_ms > 0 keeps the finger still before lifting
         it, which stops scroll views from flinging."""
+        self._pointer(self._drag(x1, y1, x2, y2, duration_ms, hold_end_ms))
+
+    def pinch(self, first, second, duration_ms=250):
+        """Two fingers at once, each (x1, y1, x2, y2): zoom or turn."""
+        self._pointer(self._drag(*first, duration_ms), self._drag(*second, duration_ms))
+
+    @staticmethod
+    def _drag(x1, y1, x2, y2, duration_ms, hold_end_ms=0):
         steps = [
             {"type": "pointerMove", "duration": 0, "x": round(x1), "y": round(y1)},
             {"type": "pointerDown", "button": 0},
@@ -239,7 +248,7 @@ class WDA:
         if hold_end_ms:
             steps.append({"type": "pause", "duration": int(hold_end_ms)})
         steps.append({"type": "pointerUp", "button": 0})
-        self._pointer(steps)
+        return steps
 
     # ------------------------------------------------------------------ system
     def home(self):

@@ -280,7 +280,8 @@ class Controller:
     def _coalesce(q, cmd, held):
         """Merge queued key presses / wheel notches into one WDA request."""
         kind = cmd[0]
-        if kind not in ("type", "scroll") and not (kind == "touch" and cmd[3] == "move"):
+        finger = kind in ("touch", "touches")
+        if kind not in ("type", "scroll") and not (finger and cmd[-1] == "move"):
             return cmd
         while True:
             try:
@@ -288,9 +289,9 @@ class Controller:
             except queue.Empty:
                 return cmd
             if nxt is not None and nxt[0] == kind:
-                if kind == "touch":
-                    if nxt[3] == "move":
-                        cmd = nxt  # only where the finger is now
+                if finger:
+                    if nxt[-1] == "move":
+                        cmd = nxt  # only where the fingers are now
                         continue
                     held.append(nxt)
                     return cmd
@@ -322,6 +323,15 @@ class Controller:
     def touch(self, xf, yf, phase):
         """The finger itself, as it moves (only if live). phase: down, move, up."""
         self._put("touch", xf, yf, phase)
+
+    def touches(self, points, phase):
+        """Several fingers as they move (only if live): (number, xf, yf, down) of each one on the screen or
+        just lifted. phase: "move", or "change" when a finger came down or was lifted."""
+        self._put("touches", points, phase)
+
+    def pinch(self, x1f, y1f, x2f, y2f, seconds):
+        """One finger's way; a second one mirrors it on the other side of the middle of the screen."""
+        self._put("pinch", x1f, y1f, x2f, y2f, seconds)
 
     def open_url(self, url):
         self._put("open_url", url)
@@ -390,6 +400,9 @@ class Controller:
         if kind == "touch":
             wda.touch(a[0], a[1], a[2] != "up")
             return
+        if kind == "touches":
+            wda.touches(a[0])
+            return
         if kind == "open_url":
             wda.open_url(a[0])
             return
@@ -413,6 +426,11 @@ class Controller:
         elif kind == "swipe":
             ms = max(60, min(1500, a[4] * 1000))
             wda.swipe(px(a[0]), py(a[1]), px(a[2]), py(a[3]), duration_ms=ms)
+        elif kind == "pinch":
+            ms = max(60, min(1500, a[4] * 1000))
+            x1, y1, x2, y2 = a[:4]
+            wda.pinch((px(x1), py(y1), px(x2), py(y2)),
+                      (px(1 - x1), py(1 - y1), px(1 - x2), py(1 - y2)), duration_ms=ms)
         elif kind == "scroll":
             self._scroll(wda, w, h, *a)
         elif kind == "type":

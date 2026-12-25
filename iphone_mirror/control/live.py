@@ -79,6 +79,8 @@ class NativeDevice(WDA):
         self._left = 0.0  # how far it still has to go, fraction of the height
         self._wheel_at = 0.0
         self._pressed = False
+        self._several = False  # more than one finger came down since the screen was last untouched
+        self._deaf = set()  # fingers that came down during a swipe from the bottom edge, which has only one
         self._edge = None  # IndigoHIDService while a finger that came up from the bottom edge is down
         self._sps = self._crop = None
 
@@ -210,6 +212,33 @@ class NativeDevice(WDA):
         async def go():
             await self._stop_roll()
             await self._finger(x, y, down)
+        self._call(go(), 5)
+
+    async def _fingers(self, points):
+        edge = self._edge is not None
+        if edge:
+            self._deaf |= {n for n, *_ in points if n}
+        mine = [p for p in points if p[0] not in self._deaf]
+        self._deaf -= {n for n, _, _, down in points if not down}
+        if not mine:
+            return
+        if edge or (len(mine) == 1 and not self._several):
+            await self._finger(*mine[0][1:])
+            return
+        self._pressed = self._several = any(down for *_, down in mine)
+        turn, contacts = self._server._display_rotation, []
+        for n, x, y, down in mine:
+            x, y = turn_back(x, y, turn)
+            contacts.append(TouchscreenContact(n, round(x * HID_MAX), round(y * HID_MAX), down))
+        hid = await self.session._async_ensure_hid()
+        await hid.send_multitouch(contacts)
+
+    def touches(self, points):
+        """Every finger on the screen, and those lifted just now: (number, x, y, down). The number is
+        0..4 and stays with its finger; the first finger on an untouched screen is 0."""
+        async def go():
+            await self._stop_roll()
+            await self._fingers(points)
         self._call(go(), 5)
 
     def glide(self, x, y, amount):

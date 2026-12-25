@@ -28,10 +28,13 @@ from iphone_mirror.video import to_bgra  # noqa: E402
 class FakeHid:
     def __init__(self):
         self.sent = []
+        self.reports = []  # all the fingers of each report
 
     async def send_multitouch(self, contacts):
         c = contacts[0]
         self.sent.append((c.x / live.HID_MAX, c.y / live.HID_MAX, c.touching))
+        self.reports.append([(c.identity, round(c.x / live.HID_MAX, 2), round(c.y / live.HID_MAX, 2), c.touching)
+                             for c in contacts])
 
 
 def device(turn=0):
@@ -97,6 +100,39 @@ class TouchTest(unittest.TestCase):
         time.sleep(0.05)
         self.assertEqual(round(hid.sent[-1][0], 2), 0.2)
 
+    def test_several_fingers_go_out_in_one_report(self):
+        d, hid = device(turn=180)
+        self.addCleanup(d.session.close)
+        d.touches(((0, 0.2, 0.3, True),))
+        d.touches(((0, 0.2, 0.3, True), (1, 0.8, 0.7, True)))
+        d.touches(((0, 0.2, 0.3, False), (1, 0.8, 0.7, True)))
+        d.touches(((1, 0.9, 0.7, True),))  # the one left keeps its number
+        d.touches(((1, 0.9, 0.7, False),))
+        self.assertEqual(hid.reports, [
+            [(0, 0.8, 0.7, True)],
+            [(0, 0.8, 0.7, True), (1, 0.2, 0.3, True)],
+            [(0, 0.8, 0.7, False), (1, 0.2, 0.3, True)],
+            [(1, 0.1, 0.3, True)],
+            [(1, 0.1, 0.3, False)],
+        ])
+        self.assertFalse(d._pressed or d._several)
+
+    def test_a_swipe_from_the_bottom_edge_has_one_finger(self):
+        d, hid = device()
+        self.addCleanup(d.session.close)
+        edge = mock.AsyncMock()
+        with mock.patch.object(live, "IndigoHIDService", return_value=edge):
+            d.touches(((0, 0.5, 0.99, True),))
+            d.touches(((0, 0.5, 0.8, True), (1, 0.2, 0.5, True)))
+            d.touches(((0, 0.5, 0.7, False), (1, 0.2, 0.5, True)))
+            d.touches(((1, 0.2, 0.4, True),))
+        self.assertEqual([c.args[1] for c in edge.send_digitizer.call_args_list], [0.99, 0.8, 0.7])
+        edge.close.assert_awaited_once()
+        self.assertEqual(hid.reports, [])  # the second finger must not press anything by itself
+        d.touches(((0, 0.3, 0.3, True), (1, 0.2, 0.4, False)))
+        d.touches(((0, 0.3, 0.3, True), (1, 0.6, 0.6, True)))
+        self.assertEqual([len(r) for r in hid.reports], [1, 2])
+
 
 class SharedStreamTest(unittest.TestCase):
     def test_touches_use_the_stream_of_the_window_while_it_is_open(self):
@@ -140,14 +176,17 @@ class NativeControllerTest(unittest.TestCase):
         self.fail("timed out")
 
     def test_moves_are_merged_but_never_the_press_or_the_release(self):
-        q = control.queue.Queue()
-        touches = [("touch", 0.1, 0, "down"), ("touch", 0.2, 0, "move"), ("touch", 0.3, 0, "move"), ("touch", 0.3, 0, "up")]
-        for t in touches:
-            q.put(t)
-        held, out = control.collections.deque(), []
-        while held or not q.empty():
-            out.append(control.Controller._coalesce(q, held.popleft() if held else q.get(), held))
-        self.assertEqual(out, [touches[0], touches[2], touches[3]])
+        one = [("touch", 0.1, 0, "down"), ("touch", 0.2, 0, "move"), ("touch", 0.3, 0, "move"), ("touch", 0.3, 0, "up")]
+        several = [("touches", ((0, x, 0, down), (1, 1 - x, 1, down)), phase) for x, down, phase in (
+            (0.1, True, "change"), (0.2, True, "move"), (0.3, True, "move"), (0.3, False, "change"))]
+        for touches in (one, several):
+            q = control.queue.Queue()
+            for t in touches:
+                q.put(t)
+            held, out = control.collections.deque(), []
+            while held or not q.empty():
+                out.append(control.Controller._coalesce(q, held.popleft() if held else q.get(), held))
+            self.assertEqual(out, [touches[0], touches[2], touches[3]])
 
     def test_finds_the_iphone_again_after_it_was_lost(self):
         lost, devices = [], []

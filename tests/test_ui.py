@@ -434,6 +434,89 @@ class ControlShortcutsTest(unittest.TestCase):
         self.assertEqual(len(win.ctrl.calls[-1][1]), ui.PASTE_MAX)
 
 
+class FingersTest(unittest.TestCase):
+    def window(self, live=True):
+        win = make_window()
+        win.ctrl = FakeController()
+        win.ctrl.live = live
+        win.on_control(ui.READY, "ready")
+        win.show()
+        self.addCleanup(win.hide)
+        return win
+
+    def at(self, win, x, y):
+        r = win.phone_rect()
+        return ui.QPointF(r.x() + x * r.width(), r.y() + y * r.height()).toPoint()
+
+    def sent(self, win):
+        return [([(n, round(x, 1), round(y, 1), down) for n, x, y, down in points], phase)
+                for name, points, phase in win.ctrl.calls if name == "touches"]
+
+    def drag(self, win, a, b, mods):
+        QTest.mousePress(win, Qt.LeftButton, mods, self.at(win, *a))
+        QTest.mouseMove(win, self.at(win, *b))
+        win.grab()  # both fingers are drawn
+        QTest.mouseRelease(win, Qt.LeftButton, mods, self.at(win, *b))
+
+    def test_ctrl_drag_is_two_fingers(self):
+        win = self.window()
+        self.drag(win, (0.4, 0.4), (0.1, 0.2), Qt.ControlModifier)
+        self.assertEqual(self.sent(win), [
+            ([(0, 0.4, 0.4, True), (1, 0.6, 0.6, True)], "change"),
+            ([(0, 0.1, 0.2, True), (1, 0.9, 0.8, True)], "move"),
+            ([(0, 0.1, 0.2, False), (1, 0.9, 0.8, False)], "change"),
+        ])
+        self.assertEqual(len(win.ctrl.calls), 3)
+        win.ctrl.calls.clear()
+        self.drag(win, (0.4, 0.4), (0.1, 0.2), Qt.NoModifier)
+        self.assertEqual([(c[0], c[-1]) for c in win.ctrl.calls], [("touch", "down"), ("touch", "move"), ("touch", "up")])
+
+    def test_ctrl_drag_goes_out_whole_without_a_live_screen(self):
+        win = self.window(live=False)
+        self.drag(win, (0.4, 0.4), (0.1, 0.2), Qt.ControlModifier)
+        (name, *way, _), = win.ctrl.calls
+        self.assertEqual((name, [round(v, 1) for v in way]), ("pinch", [0.4, 0.4, 0.1, 0.2]))
+        self.assertIsNone(win._g)
+
+    def test_fingers_on_the_touch_screen_go_to_the_iphone(self):
+        win, screen = self.window(), QTest.createTouchDevice()
+        QTest.touchEvent(win, screen).press(7, self.at(win, 0.3, 0.3), win).commit()
+        QTest.touchEvent(win, screen).stationary(7).press(8, self.at(win, 0.7, 0.7), win).commit()
+        QTest.touchEvent(win, screen).move(7, self.at(win, 0.2, 0.2), win).move(8, self.at(win, 0.8, 0.8), win).commit()
+        win.grab()
+        QTest.touchEvent(win, screen).release(7, self.at(win, 0.2, 0.2), win).stationary(8).commit()
+        QTest.touchEvent(win, screen).press(9, self.at(win, 0.5, 0.5), win).stationary(8).commit()
+        QTest.touchEvent(win, screen).release(8, self.at(win, 0.8, 0.8), win).release(9, self.at(win, 0.5, 0.5), win).commit()
+        sent = [(sorted(points), phase) for points, phase in self.sent(win)]
+        self.assertEqual(sent, [
+            ([(0, 0.3, 0.3, True)], "change"),
+            ([(0, 0.3, 0.3, True), (1, 0.7, 0.7, True)], "change"),
+            ([(0, 0.2, 0.2, True), (1, 0.8, 0.8, True)], "move"),
+            ([(0, 0.2, 0.2, False), (1, 0.8, 0.8, True)], "change"),
+            ([(0, 0.5, 0.5, True), (1, 0.8, 0.8, True)], "change"),  # the free number is used again
+            ([(0, 0.5, 0.5, False), (1, 0.8, 0.8, False)], "change"),
+        ])
+        self.assertEqual({c[0] for c in win.ctrl.calls}, {"touches"})  # and no mouse besides
+        self.assertEqual(win._fingers, {})
+
+    def test_fingers_are_lifted_when_the_picture_ends(self):
+        win, screen = self.window(), QTest.createTouchDevice()
+        win.rx.advertised = True
+        QTest.touchEvent(win, screen).press(1, self.at(win, 0.3, 0.3), win).commit()
+        win.on_event("mirror_stopped", {})
+        self.assertEqual(self.sent(win)[-1], ([(0, 0.3, 0.3, False)], "change"))
+        n = len(win.ctrl.calls)
+        QTest.touchEvent(win, screen).release(1, self.at(win, 0.3, 0.3), win).commit()
+        self.assertEqual(len(win.ctrl.calls), n)
+
+    def test_a_finger_is_the_mouse_where_nothing_is_live(self):
+        win, screen = self.window(live=False), QTest.createTouchDevice()
+        QTest.touchEvent(win, screen).press(1, self.at(win, 0.3, 0.3), win).commit()
+        QTest.touchEvent(win, screen).move(1, self.at(win, 0.3, 0.7), win).commit()
+        QTest.touchEvent(win, screen).release(1, self.at(win, 0.3, 0.7), win).commit()
+        self.assertEqual([c[0] for c in win.ctrl.calls], ["swipe"])
+
+
 def wait_until(predicate, timeout=10.0):
     import time
 

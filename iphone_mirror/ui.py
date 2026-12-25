@@ -5,8 +5,10 @@ double-click to switch between big and normal size.
 
 Control on (WebDriverAgent ready, see control/): mouse and keyboard input on the
 phone area goes to the iPhone. Click = tap, press and hold = long press, drag =
-swipe, double-click = double tap, wheel = scroll, typing = text. The window is
-then moved by dragging the top bar or with Alt+drag anywhere.
+swipe, double-click = double tap, wheel = scroll, typing = text. Ctrl+drag = two
+fingers on opposite sides of the middle: zoom, turn. On a PC with a touch screen
+the fingers themselves go to the iPhone (iOS 27+). The window is then moved by
+dragging the top bar or with Alt+drag anywhere.
 """
 import contextlib
 import functools
@@ -23,6 +25,7 @@ from PySide6.QtGui import (
     QAction,
     QBrush,
     QColor,
+    QEventPoint,
     QFont,
     QFontMetrics,
     QGuiApplication,
@@ -64,6 +67,7 @@ BAR = 40  # px above the phone for the hover bar
 DEFAULT_ASPECT = 1179 / 2556  # iPhone portrait
 
 # input mapping when iPhone control is on
+MAX_FINGERS = 5  # the iPhone takes no more at once
 LONG_PRESS_S = 0.5  # hold at least this long without moving = long press
 TAP_SLOP = 6.0  # px the mouse may move before a press becomes a swipe
 SWIPE_MIN_S, SWIPE_MAX_S = 0.06, 1.5  # swipe duration = real drag time, clamped
@@ -215,6 +219,8 @@ class PhoneWindow(QWidget):
     notice = Signal(str, str)  # (title, text) from worker threads, shown as a notification
     def __init__(self, settings, receiver_ref, controller=None):
         super().__init__()
+        # on the PC's touch screen: Qt's id -> (number on the iPhone, x, y), fractions. First: event() is called early
+        self._fingers = {}
         self.settings = settings
         self.rx = receiver_ref  # set later by main
         self.ctrl = controller  # control.Controller (optional)
@@ -223,6 +229,7 @@ class PhoneWindow(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setMouseTracking(True)
         self.setAcceptDrops(True)
+        self.setAttribute(Qt.WA_AcceptTouchEvents)
         self._apply_flags()
         self.setWindowOpacity(max(0.3, min(1.0, float(settings.get("opacity") or 1.0))))
         self._awake = False  # keep_awake() requested
@@ -259,7 +266,7 @@ class PhoneWindow(QWidget):
         self._error_box = None
         self._ask_box = None  # "Allow this iPhone?"
         self._refused = set()  # device IDs the user said no to, until the app is restarted
-        self._g = None  # gesture in progress: dict(pos0, pos, t0, moved, done, double)
+        self._g = None  # gesture in progress: dict(pos0, pos, t0, moved, done, double, pinch)
         self._long_timer = QTimer(self, singleShot=True, interval=int(LONG_PRESS_S * 1000), timeout=self._on_long_press)
         self._pending_tap = None  # (x, y) fractions of a click that may still become a double tap
         self._tap_timer = QTimer(self, singleShot=True, interval=DOUBLE_TAP_MS, timeout=self._flush_tap)
@@ -923,7 +930,7 @@ class PhoneWindow(QWidget):
 
     def _paint_touches(self, p, rect, r):
         """Touch feedback: ripples for taps / long presses, fading lines for swipes."""
-        if not self._effects and self._g is None:
+        if not self._effects and self._g is None and not self._fingers:
             return
         now = time.monotonic()
 
@@ -959,7 +966,14 @@ class PhoneWindow(QWidget):
                 p.drawLine(g["pos0"], g["pos"])
             p.setPen(QPen(QColor(255, 255, 255, 150), 1.5))
             p.setBrush(QColor(255, 255, 255, 60))
-            p.drawEllipse(g["pos"] if g["moved"] else g["pos0"], 11, 11)
+            at = g["pos"] if g["moved"] else g["pos0"]
+            p.drawEllipse(at, 11, 11)
+            if g["pinch"]:
+                p.drawEllipse(2 * rect.center() - at, 11, 11)
+        for _, *at in self._fingers.values():
+            p.setPen(QPen(QColor(255, 255, 255, 150), 1.5))
+            p.setBrush(QColor(255, 255, 255, 60))
+            p.drawEllipse(pt(at), 11, 11)
         p.restore()
 
     # hover bar: [label .......... control  home  pin  -  x]
@@ -1252,7 +1266,16 @@ class PhoneWindow(QWidget):
         self._flush_type()  # characters typed before the paste go first
         self._phone("type_text", text)
 
-    def _gesture_begin(self, pos, double=False):
+    def _send_finger(self, pos, phase):
+        """The mouse as a finger on the iPhone, or as two with Ctrl (live only). phase: down, move, up."""
+        x, y = to_fraction(self.phone_rect(), pos)
+        if self._g["pinch"]:
+            down = phase != "up"
+            self.ctrl.touches(((0, x, y, down), (1, 1 - x, 1 - y, down)), "move" if phase == "move" else "change")
+        else:
+            self.ctrl.touch(x, y, phase)
+
+    def _gesture_begin(self, pos, double=False, pinch=False):
         self._g = {
             "pos0": QPointF(pos),
             "pos": QPointF(pos),
@@ -1260,18 +1283,20 @@ class PhoneWindow(QWidget):
             "moved": False,
             "done": False,
             "double": double,  # second press of a double-click whose first click is still held back
+            "pinch": pinch,
         }
         if self._live():
             self._g["live"] = True
-            self.ctrl.touch(*to_fraction(self.phone_rect(), pos), "down")
-        else:
+            self._send_finger(pos, "down")
+        elif not pinch:
             self._long_timer.start()
         self.update()
 
     def _cancel_gesture(self):
-        g, self._g = self._g, None
-        if g is not None and "live" in g and self.ctrl is not None:
-            self.ctrl.touch(*to_fraction(self.phone_rect(), g["pos"]), "up")
+        self._lift_fingers()
+        if self._g is not None and "live" in self._g and self.ctrl is not None:
+            self._send_finger(self._g["pos"], "up")
+        self._g = None
         self._long_timer.stop()
         if self._pending_tap is not None and not self._tap_timer.isActive():
             self._flush_tap()  # its double-click will not complete now
@@ -1298,13 +1323,14 @@ class PhoneWindow(QWidget):
         self._add_effect("long", a)
 
     def _gesture_end(self, pos):
-        g, self._g = self._g, None
+        g = self._g
         self._long_timer.stop()
         if "live" in g:
-            a = to_fraction(self.phone_rect(), pos)
-            self.ctrl.touch(*a, "up")
+            self._send_finger(pos, "up")
+        self._g = None
+        if "live" in g:
             if not g["moved"]:
-                self._add_effect("tap", a)
+                self._add_effect("tap", to_fraction(self.phone_rect(), pos))
             self.update()
             return
         if not self._control_ready():
@@ -1317,7 +1343,15 @@ class PhoneWindow(QWidget):
         rect = self.phone_rect()
         a = to_fraction(rect, g["pos0"])
         held = time.monotonic() - g["t0"]
-        if g["moved"]:
+        if g["pinch"]:
+            self._flush_tap()
+            if g["moved"]:
+                b = to_fraction(rect, pos)
+                self.ctrl.pinch(*a, *b, swipe_seconds(held))
+                self._add_effect("swipe", a, b)
+                self._add_effect("swipe", (1 - a[0], 1 - a[1]), (1 - b[0], 1 - b[1]))
+            self.update()
+        elif g["moved"]:
             self._flush_tap()
             b = to_fraction(rect, pos)
             self.ctrl.swipe(a[0], a[1], b[0], b[1], swipe_seconds(held))
@@ -1337,6 +1371,52 @@ class PhoneWindow(QWidget):
             self._pending_tap = a
             self._tap_timer.start()
             self._add_effect("tap", a)
+
+    def _touch_event(self, e):
+        """Fingers on the PC's touch screen go to the iPhone as they are. False: Qt makes a mouse out of
+        the first one, for everything that is not the live screen of the iPhone."""
+        if e.type() == QEvent.TouchCancel:
+            self._lift_fingers()
+            return True
+        rect = self.phone_rect()
+        if e.type() == QEvent.TouchBegin:
+            pos = e.points()[0].position()
+            if not (self._live() and self._gestures_on() and rect.contains(pos)) or (
+                    self.hover and self._button_at(pos)):
+                return False
+            self._commit_composition()
+            self._cancel_gesture()  # also fingers whose end never came
+        points, phase = [], "move"
+        for p in e.points():
+            at = None
+            pos, down = p.position(), p.state() != QEventPoint.State.Released
+            if p.state() == QEventPoint.State.Pressed:
+                free = set(range(MAX_FINGERS)) - {f[0] for f in self._fingers.values()}
+                if not (free and self._live() and self._gestures_on() and rect.contains(pos)):
+                    continue
+                number, phase = min(free), "change"
+            elif p.id() in self._fingers:
+                number, *at = self._fingers[p.id()]
+            else:
+                continue  # it came down beside the screen
+            x, y = at if at and p.state() == QEventPoint.State.Stationary else to_fraction(rect, pos)
+            self._fingers[p.id()] = (number, x, y)
+            points.append((p.id(), (number, x, y, down)))
+        for key, (_, x, y, down) in points:
+            if not down:
+                phase = "change"
+                del self._fingers[key]
+                self._add_effect("tap", (x, y))
+        if points:
+            self.ctrl.touches(tuple(f for _, f in points), phase)
+            self.update()
+        return True
+
+    def _lift_fingers(self):
+        fingers, self._fingers = self._fingers, {}
+        if fingers and self.ctrl is not None:
+            self.ctrl.touches(tuple((*f, False) for f in fingers.values()), "change")
+            self.update()
 
     def _flush_wheel(self):
         n, self._wheel_acc = self._wheel_acc, 0.0
@@ -1381,6 +1461,12 @@ class PhoneWindow(QWidget):
             self.update()
 
     def event(self, e):
+        if e.type() in (QEvent.TouchBegin, QEvent.TouchUpdate, QEvent.TouchEnd, QEvent.TouchCancel):
+            took = self._touch_event(e)
+            e.setAccepted(took)
+            return took
+        if self._fingers and e.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            return True  # the mouse would be one more finger with the number of the first
         if e.type() == QEvent.ToolTip:
             name = self._button_at(QPointF(e.pos())) if self.hover else None
             if name:
@@ -1418,7 +1504,7 @@ class PhoneWindow(QWidget):
         alt = bool(e.modifiers() & Qt.AltModifier)
         if self._gestures_on() and not alt and self.phone_rect().contains(pos):
             self._commit_composition()
-            self._gesture_begin(pos)
+            self._gesture_begin(pos, pinch=bool(e.modifiers() & Qt.ControlModifier))
             return
         if not self.fullscreen:
             self.drag_offset = e.globalPosition().toPoint() - self.frameGeometry().topLeft()
@@ -1429,7 +1515,7 @@ class PhoneWindow(QWidget):
         if g is not None:
             g["pos"] = QPointF(pos)
             if "live" in g:
-                self.ctrl.touch(*to_fraction(self.phone_rect(), pos), "move")
+                self._send_finger(pos, "move")
             if not g["moved"] and not g["done"]:
                 d = pos - g["pos0"]
                 if math.hypot(d.x(), d.y()) > TAP_SLOP:
@@ -1479,7 +1565,7 @@ class PhoneWindow(QWidget):
             # sent together as a double tap on release; if it already went out, this is a tap.
             double = self._tap_timer.isActive()
             self._tap_timer.stop()  # keep the first click until this press ends
-            self._gesture_begin(pos, double=double)
+            self._gesture_begin(pos, double=double, pinch=bool(e.modifiers() & Qt.ControlModifier))
             return
         if self.fullscreen:
             self.toggle_fullscreen()
@@ -1595,6 +1681,8 @@ class PhoneWindow(QWidget):
         super().keyPressEvent(e)
 
     def contextMenuEvent(self, e):
+        if self._fingers:
+            return  # Windows takes a finger held still for a right click; here it is a long press
         self._cancel_gesture()
         m = QMenu(self)
         ready = self._control_ready()

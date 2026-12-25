@@ -124,7 +124,7 @@ AirPlay chỉ truyền hình và tiếng. Muốn bấm, vuốt, gõ chữ trên 
 6. Chạy `control.bat doctor` để kiểm tra, sửa đến khi mọi mục đều đạt.
 7. Trong cửa sổ PocketPane bấm **Ctrl + U**. Nút bàn tay nhấp nháy cam rồi chuyển xanh là dùng được.
 
-Khi đã bật điều khiển: click = chạm, giữ 0.5 giây = nhấn giữ, kéo = vuốt, lăn chuột = cuộn, gõ phím = nhập chữ, click chuột giữa = Home. Mỗi thao tác trễ khoảng 0.1–0.3 giây. Chưa kéo thả "trực tiếp" được: lệnh vuốt chỉ được gửi khi bạn thả chuột.
+Khi đã bật điều khiển: click = chạm, giữ 0.5 giây = nhấn giữ, kéo = vuốt, lăn chuột = cuộn, gõ phím = nhập chữ, click chuột giữa = Home, Ctrl + kéo = hai ngón (phóng to, thu nhỏ, xoay quanh giữa màn hình). Mỗi thao tác trễ khoảng 0.1–0.3 giây. Chưa kéo thả "trực tiếp" được: lệnh vuốt chỉ được gửi khi bạn thả chuột.
 
 ---
 

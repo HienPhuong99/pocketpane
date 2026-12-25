@@ -91,6 +91,7 @@ Các thao tác dưới đây có hiệu lực khi điều khiển đã **sẵn s
 | Nút Back bên hông chuột | Quay lại (vuốt từ mép trái màn hình) |
 | Kéo thanh công cụ trên cùng, hoặc `Alt` + kéo ở bất kỳ đâu | Di chuyển cửa sổ |
 | `Ctrl` + con lăn chuột | Thay đổi kích thước cửa sổ |
+| `Ctrl` + kéo chuột | Hai ngón tay đối xứng qua giữa màn hình: kéo ra xa giữa để phóng to, kéo vào để thu nhỏ, kéo vòng quanh để xoay. Với iOS 26 trở xuống, lệnh được gửi khi nhả chuột |
 
 Mỗi cú chạm hoặc nhấn giữ sẽ hiển thị hiệu ứng vòng tròn lan tỏa mờ dần tại điểm chạm; thao tác vuốt sẽ hiển thị đường kẻ mờ dần từ điểm đầu tới điểm cuối.
 
@@ -156,7 +157,8 @@ Với iOS 27 trở lên, PocketPane lấy hình, tiếng và gửi chạm thẳn
 1. **Lần đầu:** cắm cáp USB, bấm **Tin cậy** và bật **Chế độ nhà phát triển** trên iPhone (đã cài Apple Devices trên PC), rồi nhấn `Ctrl + U`. PocketPane tự ghi nhớ iPhone này.
 2. **Từ lần sau:** không cần cáp. Mở PocketPane khi iPhone đang thức và cùng Wi-Fi, cửa sổ tự nối. Rút cáp hay rời Wi-Fi rồi quay lại thì cửa sổ cũng tự nối lại. Không nối được qua Wi-Fi thì cắm cáp lại một lần: iPhone có thể đã quên máy này, PocketPane sẽ tự ghép lại. Tắt bằng menu **Connect to My iPhone by Itself**.
 
-- **Chuột là ngón tay:** iPhone nhận chạm ngay khi bạn nhấn và đi theo chuột khi kéo. Kéo từ mép dưới lên để về màn hình chính, kéo lên rồi giữ để chuyển ứng dụng. Con lăn cuộn mượt.
+- **Chuột là ngón tay:** iPhone nhận chạm ngay khi bạn nhấn và đi theo chuột khi kéo. Kéo từ mép dưới lên để về màn hình chính, kéo lên rồi giữ để chuyển ứng dụng. Con lăn cuộn mượt. `Ctrl` + kéo là hai ngón (phóng to, thu nhỏ, xoay).
+- **PC có màn hình cảm ứng:** chạm thẳng vào hình iPhone trong cửa sổ, tối đa 5 ngón cùng lúc: chụm để phóng to, thu nhỏ, chơi game nhiều ngón.
 - **Send Files to iPhone... / Get Files from iPhone...** (hoặc kéo tệp vào cửa sổ): mở một trang trên iPhone để tải tệp về hoặc gửi ảnh, tệp sang PC (`Downloads\PocketPane`). Máy khác quét mã QR để vào cùng trang. Trang dùng HTTP trong mạng nội bộ, nên chỉ dùng trên Wi-Fi bạn tin.
 - **Control iPhone from Another Device... / Control This PC from Another Device...:** quét mã QR bằng điện thoại hay máy tính khác là xem và điều khiển được iPhone, hoặc điều khiển chính PC này, ngay trong trình duyệt (Safari từ iOS 16.4, Chrome, Edge). Xem mục dưới.
 

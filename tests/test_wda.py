@@ -427,6 +427,14 @@ class ControllerTests(unittest.TestCase):
             self.assertEqual(moves[0]["x"], moves[1]["x"])
 
         n = len(self.mock.pointer_actions())
+        ctrl.pinch(0.4, 0.5, 0.1, 0.25, 0.3)
+        self.next_pointer_action(n)
+        fingers = self.mock.find("POST", "/actions")[-1][2]["actions"]
+        self.assertEqual([f["id"] for f in fingers], ["finger1", "finger2"])
+        ways = [[(s["x"], s["y"]) for s in f["actions"] if s["type"] == "pointerMove"] for f in fingers]
+        self.assertEqual(ways, [[(156, 422), (39, 211)], [(234, 422), (351, 633)]])
+
+        n = len(self.mock.pointer_actions())
         ctrl.long_press(0.1, 0.1)
         steps = self.next_pointer_action(n)
         self.assertEqual((steps[0]["x"], steps[0]["y"]), (39, 84))
