@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from .control import setup, usb
+from .lang import t
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ class StepRow(QFrame):
         self.light = QLabel()
         self.light.setFixedWidth(22)
         self.light.setFont(QFont("Segoe UI", 13, QFont.Bold))
-        self.title = QLabel(setup.TITLES[step_key])
+        self.title = QLabel(t(setup.TITLES[step_key]))
         self.title.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
         self.detail = QLabel()
         self.detail.setTextFormat(Qt.PlainText)
@@ -90,10 +91,10 @@ class StepRow(QFrame):
         sym, colour = LIGHTS[step.state]
         self.light.setText(sym)
         self.light.setStyleSheet(f"color: {colour};")
-        self.detail.setText(step.detail)
+        self.detail.setText(t(step.detail))
         self.detail.setVisible(bool(step.detail))
         attention = step.state in (setup.FAIL, setup.WARN) or (step.key == "start" and step.actions)
-        self.how.setText(step.how if attention else "")
+        self.how.setText(t(step.how) if attention else "")
         self.how.setVisible(bool(attention and step.how))
         actions = tuple(step.actions)
         if actions != self._actions:
@@ -103,7 +104,7 @@ class StepRow(QFrame):
                 if w is not None:
                     w.deleteLater()
             for a in actions:
-                b = QPushButton(BUTTONS[a])
+                b = QPushButton(t(BUTTONS[a]))
                 b.clicked.connect(lambda _=False, a=a: self.on_action(a))
                 self.buttons.addWidget(b)
             self.buttons.addStretch(1)
@@ -119,7 +120,7 @@ class SetupWindow(QDialog):
 
     def __init__(self, parent=None, start_control=None):
         super().__init__(parent)
-        self.setWindowTitle("Set Up iPhone Control")
+        self.setWindowTitle(t("Set Up iPhone Control"))
         self.setMinimumWidth(520)
         self.start_control = start_control  # callable that turns control on (the window's toggle)
         self.report = None
@@ -127,12 +128,12 @@ class SetupWindow(QDialog):
         self._busy = None  # action running in the background
         self._stop = threading.Event()
 
-        intro = QLabel(
+        intro = QLabel(t(
             "Controlling the iPhone with the mouse and keyboard needs a USB cable the first time. "
             "Up to iOS 26 it always needs the cable, and WebDriverAgent, a small helper app installed on the "
             "iPhone with your Apple ID. Work through the list; "
             "it re-checks by itself."
-        )
+        ))
         intro.setWordWrap(True)
         self.rows = [StepRow(k, self._action) for k in setup.TITLES]
         box = QWidget()
@@ -145,7 +146,7 @@ class SetupWindow(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(box)
-        self.status = QLabel("Checking...")
+        self.status = QLabel(t("Checking..."))
         self.status.setTextFormat(Qt.PlainText)
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -156,9 +157,9 @@ class SetupWindow(QDialog):
         self.note.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.note.setStyleSheet("padding: 6px; background: rgba(127, 127, 127, 40); border-radius: 6px;")
         self.note.hide()
-        again = QPushButton("Check again")
+        again = QPushButton(t("Check again"))
         again.clicked.connect(self.recheck)
-        close = QPushButton("Close")
+        close = QPushButton(t("Close"))
         close.clicked.connect(self.close)
         bottom = QHBoxLayout()
         bottom.addWidget(self.status, 1)
@@ -192,7 +193,7 @@ class SetupWindow(QDialog):
         if self._checking or self._busy or self._stop.is_set() or not self.isVisible():
             return
         self._checking = True
-        self.status.setText("Checking...")
+        self.status.setText(t("Checking..."))
         threading.Thread(target=self._check_thread, name="setup-check", daemon=True).start()
 
     def _check_thread(self):
@@ -220,9 +221,9 @@ class SetupWindow(QDialog):
             return
         first = next((s for s in report.steps if s.state == setup.FAIL), None)
         if report.ready:
-            self.status.setText("Everything is set up. Click \"Turn on control\".")
+            self.status.setText(t("Everything is set up. Click \"Turn on control\"."))
         elif first is not None:
-            self.status.setText(f"Next: {first.title}.")
+            self.status.setText(t(f"Next: {t(first.title)}."))
         else:
             self.status.setText("")
 
@@ -243,7 +244,7 @@ class SetupWindow(QDialog):
             self._busy = action
             self._set_busy(True)
             self.note.hide()
-            self.status.setText("Working...")
+            self.status.setText(t("Working..."))
             threading.Thread(target=self._action_thread, args=(action,), name="setup-action", daemon=True).start()
 
     def _set_busy(self, busy):
@@ -263,7 +264,7 @@ class SetupWindow(QDialog):
                     )
                     msg = ("The Developer Mode switch is now visible. On the iPhone: Settings > Privacy & Security > "
                            "Developer Mode > On, then Restart. After the restart unlock it and tap Turn On."
-                           if code == 0 else usb.failure_text(err or out, "Could not show the Developer Mode switch"))
+                           if code == 0 else usb.failure_text(err or out, t("Could not show the Developer Mode switch")))
             else:
                 path = usb.download_wda_ipa(progress=lambda m: None)
                 msg = f"Saved {path}. Install it with Sideloadly using your Apple ID."
@@ -283,7 +284,7 @@ class SetupWindow(QDialog):
     def _on_action_done(self, action, message):
         self._busy = None
         if message:
-            self.note.setText(message)
+            self.note.setText(t(message))
             self.note.show()
         self.status.setText("")
         self._set_busy(False)

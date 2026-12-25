@@ -34,7 +34,10 @@ log = logging.getLogger(__name__)
 OFF, STARTING, READY, ERROR = "off", "starting", "ready", "error"
 
 MSG_LOOKING = "Looking for the iPhone (cable or the same Wi-Fi)..."
+MSG_CABLE = "The cable is in: switching to it..."
+MSG_NO_CABLE = "The cable is out: switching to Wi-Fi..."
 RETRY_S = 3.0  # between two looks for an iPhone that is out of reach
+CABLE_S = 1.0  # how often to look whether the cable was plugged in or pulled out
 
 MSG_LOST = "Lost connection to WebDriverAgent. Enable control again."
 
@@ -78,6 +81,7 @@ class Controller:
         self.native = native  # native(on_lost) -> live.NativeDevice, or None if the iPhone needs WebDriverAgent
         self.state = OFF
         self.message = ""
+        self.in_use = lambda: False  # set by the UI. True: a short break of the picture would do harm now
         self.device_ip = None  # learned from the AirPlay connection (WDA also listens on Wi-Fi)
         # width / height of the mirrored video, set by the UI; None = unknown. When the iPhone
         # rotates, the video turns at once, while WDA's cached screen size would only be
@@ -196,10 +200,12 @@ class Controller:
 
     def _run_native(self, run):
         """Control the iPhone directly, and find it again whenever it was out of reach (the cable was
-        pulled, it left the Wi-Fi). False: there is none that can be controlled this way."""
-        found = False
+        pulled, it left the Wi-Fi), or on the cable as soon as that is plugged in.
+        False: there is none that can be controlled this way."""
+        found, message = False, MSG_LOOKING
         while not run.stop.is_set():
-            self._set(STARTING, MSG_LOOKING, run)
+            self._set(STARTING, message, run)
+            message = MSG_LOOKING
             device = None
             try:
                 device = self.native(lambda: run.q.put(("lost",)))
@@ -215,8 +221,11 @@ class Controller:
                         self.wda = device
                         self._scroll_carry = (0.0, 0.0)
                         self._set(READY, "Connected over " + ("Wi-Fi" if device.session.over_wifi else "USB"), run)
-                    self._loop(run, device)
-                    return True
+                    message = self._loop(run, device)
+                    if message is None:
+                        return True
+                    self._set(STARTING, message, run)  # before the old way is closed: no input goes astray meanwhile
+                    continue
             except (UsbError, WDAError) as e:
                 if not found and usb.connected_udids():
                     raise  # it is on the cable: something has to be put right first
@@ -231,13 +240,25 @@ class Controller:
         return True
 
     def _loop(self, run, wda):
+        """Until the control is stopped (None), or the cable came or went: the message for connecting anew at once."""
+        live, gone = getattr(wda, "live", False) is True, 0
         held = collections.deque()  # commands taken out of the queue while coalescing
+        looked = time.monotonic()
         while True:
+            if not held and time.monotonic() - looked >= CABLE_S:
+                looked = time.monotonic()
+                if self._on_cable_now(run, wda):
+                    return MSG_CABLE
+                # the picture would stand still for a while before the stream notices. Twice: one look may fail
+                pulled = live and wda.session.over_wifi is False and wda.session.udid not in usb.connected_udids()
+                gone = gone + 1 if pulled else 0
+                if gone == 2:
+                    return MSG_NO_CABLE
             if held:
                 cmd = held.popleft()
             else:
                 try:
-                    cmd = run.q.get(timeout=self.IDLE_CHECK)
+                    cmd = run.q.get(timeout=min(self.IDLE_CHECK, CABLE_S) if live else self.IDLE_CHECK)
                 except queue.Empty:
                     self._idle_check(run, wda)
                     continue
@@ -256,6 +277,14 @@ class Controller:
                 log.warning("command %s failed: %s", cmd[0], e)
                 if not self._alive(wda):
                     raise WDAError(MSG_LOST) from None
+
+    def _on_cable_now(self, run, wda):
+        def quiet():
+            return not wda.touched and run.q.empty() and not self.in_use()
+
+        # quiet twice: asking on the cable takes a moment, in which the user may have started something
+        return (getattr(wda, "live", False) is True and wda.session.over_wifi is True and quiet()
+                and usb.cable_ready(wda.session.udid) and quiet())
 
     @staticmethod
     def _alive(wda):

@@ -57,12 +57,14 @@ from PySide6.QtWidgets import (
 )
 
 from . import ai, autostart, lang, toast
-from .config import APP_DIR, APP_NAME
-from .control import ERROR, OFF, READY, STARTING
+from .config import APP_DIR, APP_NAME, save_folder
+from .control import ERROR, MSG_CABLE, MSG_NO_CABLE, OFF, READY, STARTING
 from .discovery import default_address
 from .lang import t
 from .launcher import OpenDialog, TextDialog
+from .photos import PhotosDialog
 from .remote.window import RemoteControl
+from .settings_window import SettingsDialog
 from .share import FileShare
 
 log = logging.getLogger(__name__)
@@ -96,7 +98,7 @@ RESCALE_MS = 80  # after the last size change, the shown frame is scaled again f
 VK_H, VK_I, VK_J, VK_M, VK_R, VK_S, VK_U = 0x48, 0x49, 0x4A, 0x4D, 0x52, 0x53, 0x55
 VK_B, VK_K, VK_L, VK_N, VK_V = 0x42, 0x4B, 0x4C, 0x4E, 0x56
 VK_A, VK_C, VK_X, VK_Z = 0x41, 0x43, 0x58, 0x5A
-VK_O, VK_T = 0x4F, 0x54
+VK_O, VK_T, VK_OEM_COMMA = 0x4F, 0x54, 0xBC
 # keys that go to the iPhone as keys (live only). HID usages; what Ctrl does on Windows is Cmd or Option there
 HID_SHIFT, HID_OPTION, HID_CMD = 0xE1, 0xE2, 0xE3
 HID_KEYS = {
@@ -322,6 +324,7 @@ class PhoneWindow(QWidget):
         self._saved_folder = None  # opened when the "saved" notification is clicked
         self._clicked = lambda: None  # what a click on a notification of the tray icon does: see _tell
         self._setup_win = None  # SetupWindow, created on first use
+        self._settings_win = None  # SettingsDialog while it is open
         self._asked, self._asked_at = [], 0  # requests to the AI since the start; the one shown with Up and Down
         self._draft = ""  # what was being written before Up
         lang.use(settings.get("language"))
@@ -354,7 +357,9 @@ class PhoneWindow(QWidget):
         self._qr_box = None  # the window with a QR code
         self.remote = RemoteControl(self, self._remote_phone, lambda: self.rx.decoder, default_address, qr_image,
                                     self.notice.emit, lambda url: self.ctrl.open_url(url))
-        self.files = FileShare(Path.home() / "Downloads" / APP_NAME, self._file_received)
+        self.files = FileShare(save_folder(settings, "Downloads"), self._file_received)
+        if controller is not None:
+            controller.in_use = lambda: bool((self.rx and self.rx.recorder) or self.ai.busy or self.remote.remote)
 
         screen = QApplication.primaryScreen().availableGeometry()
         ph = int(settings.get("phone_height") or 0) or int(screen.height() * 0.72)
@@ -581,7 +586,8 @@ class PhoneWindow(QWidget):
             if self.state in ("starting", "error"):
                 self.state = "waiting"
         elif event == "connecting":
-            if not self.isVisible():  # started in the tray (--tray): show up when the iPhone connects
+            # started in the tray (--tray): show up when the iPhone connects, but not when only the cable came or went
+            if not self.isVisible() and getattr(self.ctrl, "message", "") not in (MSG_CABLE, MSG_NO_CABLE):
                 self._show_front()
             self.client = info.get("name")
             self.state = "connecting"
@@ -1512,6 +1518,39 @@ class PhoneWindow(QWidget):
         self._show_qr("Files", url, text + "\n"
                       "Both have to be on the same Wi-Fi. Closing this window ends it.", self.files.stop)
 
+    def copy_photos(self):
+        """Photos and videos from the iPhone on the cable; control does not have to be on."""
+        for w in self.findChildren(PhotosDialog):  # one at a time: two would write the same files
+            w.show()  # Always on Top may have hidden it
+            w.raise_()
+            w.activateWindow()
+            return
+        PhotosDialog(self, save_folder(self.settings, "Pictures") / "From iPhone",
+                     self.ctrl.wda.session.udid if self._live() and not self.ctrl.wda.session.over_wifi else None,
+                     self._photos_saved).show()
+
+    def _photos_saved(self, folder, count):
+        self._saved_folder = folder
+        self._show_message("Photos copied", f"New on this PC: {count}")
+
+    def open_settings(self):
+        if self._settings_win is None:
+            self._settings_win = SettingsDialog(self)
+            self._settings_win.finished.connect(self._settings_closed)
+        self._settings_win.show()
+        self._settings_win.raise_()
+        self._settings_win.activateWindow()
+
+    def _settings_closed(self, _):
+        self._settings_win = None
+
+    def set_folder(self, folder):
+        """Save everything there from now on; "": in Pictures, Videos and Downloads."""
+        self.settings["folder"] = folder
+        self.settings.save()
+        self._saved_folder = None
+        self.files.folder = save_folder(self.settings, "Downloads")
+
     def _remote_phone(self):
         return self.ctrl.wda if self._live() else None
 
@@ -2116,6 +2155,8 @@ class PhoneWindow(QWidget):
                 self.open_app()
             elif is_key(e, (Qt.Key_T,), (VK_T,)):
                 self.screen_text()
+            elif is_key(e, (Qt.Key_Comma,), (VK_OEM_COMMA,)):
+                self.open_settings()
             elif is_key(e, (Qt.Key_I,), (VK_I,)):
                 self._toggle_stats()
             elif is_key(e, (Qt.Key_R,), (VK_R,)):
@@ -2185,6 +2226,7 @@ class PhoneWindow(QWidget):
         self._saved_menu(m)
         m.addAction("Send Files to iPhone...", self.choose_files)
         m.addAction("Get Files from iPhone...", self.send_files)
+        m.addAction("Copy Photos from iPhone (Cable)...", self.copy_photos)
         m.addAction("Control iPhone from Another Device...", lambda: self.remote.open("iphone")).setEnabled(self._live())
         m.addAction("Control This PC from Another Device...", lambda: self.remote.open("pc"))
         auto = QAction("Connect to My iPhone by Itself", m, checkable=True, checked=bool(self.settings.get("auto_connect", True)))
@@ -2257,6 +2299,7 @@ class PhoneWindow(QWidget):
         self._allowed_menu(m)
         m.addAction("Open Media Folder", self._open_media_folder)
         m.addAction("Open Log", self._open_log)
+        m.addAction("Settings...\tCtrl+,", self.open_settings)
         m.addSeparator()
         m.addAction("Quit", QApplication.quit)
         translate(m)
@@ -2315,8 +2358,12 @@ class PhoneWindow(QWidget):
         name, ok = QInputDialog.getText(
             self, t("PC Name"), t("Name of this PC in Screen Mirroring on the iPhone:"), text=self.settings["name"]
         )
+        if ok:
+            self.set_name(name)
+
+    def set_name(self, name):
         name = name.strip()
-        if ok and name and self.rx:
+        if name and self.rx:
             self.rx.rename(name)
             self.info = dict(self.info, name=name)
             self.update()
@@ -2357,7 +2404,7 @@ class PhoneWindow(QWidget):
             img = self._frame_image()
             if img is None:
                 return
-            folder = Path.home() / "Pictures" / APP_NAME
+            folder = save_folder(self.settings, "Pictures")
             folder.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y-%m-%d %H-%M-%S")
             path = folder / f"iPhone {stamp}.png"
@@ -2379,18 +2426,20 @@ class PhoneWindow(QWidget):
             self._hint("Screenshot copied to the clipboard")
 
     def _open_media_folder(self):
-        for folder in (self._saved_folder, Path.home() / "Pictures" / APP_NAME):
+        for folder in (self._saved_folder, save_folder(self.settings, "Pictures")):
             if folder is not None:
-                folder.mkdir(parents=True, exist_ok=True)
-                with contextlib.suppress(OSError, AttributeError):
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
                     os.startfile(str(folder))
+                except OSError:  # e.g. on a drive that is not connected now
+                    self._hint("Could not open the folder")
                 return
 
     def _toggle_recording(self):
         if self.rx is None:
             return
         if self.rx.recorder is None:
-            self.rx.start_recording(Path.home() / "Videos" / APP_NAME)
+            self.rx.start_recording(save_folder(self.settings, "Videos"))
             self._rec_timer.start()
             self._hint("Recording - press Ctrl+R to stop")
             return

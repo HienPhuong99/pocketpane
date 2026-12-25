@@ -945,6 +945,16 @@ class SetupWindowTest(unittest.TestCase):
 
 
 class TrayStartTest(unittest.TestCase):
+    def test_the_cable_does_not_bring_up_a_hidden_window(self):
+        win = make_window()
+        win.hide()
+        for message, shown in ((ui.MSG_CABLE, False), (ui.MSG_NO_CABLE, False), ("Looking for the iPhone", True)):
+            win.ctrl = SimpleNamespace(message=message)
+            win.on_event("connecting", {"name": "Test iPhone"})
+            self.assertEqual(win.isVisible(), shown)
+        win.ctrl = None
+        win.hide()
+
     def test_hidden_window_shows_when_an_iphone_connects(self):
         win = make_window()
         self.assertFalse(win.isVisible())

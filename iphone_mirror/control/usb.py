@@ -329,6 +329,27 @@ def connected_udids():
         return set()
 
 
+def cable_ready(udid):
+    """This iPhone is on USB, and answers there (it trusts this PC and was unlocked since it was started).
+    ponytail: not while a second iPhone is connected, the next connection could take that one."""
+    if connected_udids() != {udid}:
+        return False
+    import asyncio
+
+    from pymobiledevice3.lockdown import create_using_usbmux
+
+    async def ask():
+        async with asyncio.timeout(5):
+            async with await create_using_usbmux(serial=udid, connection_type="USB", autopair=False) as lockdown:
+                return bool(lockdown.paired)
+
+    try:
+        return asyncio.run(ask())
+    except Exception as e:
+        log.debug("not ready on USB: %r", e)
+        return False
+
+
 def wifi_udids():
     """UDIDs of the iPhones this PC may control over Wi-Fi (they were connected by cable before)."""
     from pymobiledevice3.pair_records import iter_remote_paired_identifiers

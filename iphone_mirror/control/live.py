@@ -182,6 +182,11 @@ class NativeDevice(WDA):
                     await tree.close()
             await asyncio.sleep(3)
 
+    @property
+    def touched(self):
+        """A finger is on the screen, or the wheel is still scrolling."""
+        return self._pressed or (self._roll is not None and not self._roll.done())
+
     def alive(self):
         return bool(self._tasks) and not self._tasks[0].done() and self.session._runner is self._runner
 

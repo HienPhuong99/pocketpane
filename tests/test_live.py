@@ -330,6 +330,67 @@ class NativeControllerTest(unittest.TestCase):
         devices[1].close.assert_called_once()
         self.assertFalse(ctrl.live)
 
+    def test_goes_over_to_the_cable_when_nothing_is_going_on(self):
+        devices, asked, closing = [], [], []
+
+        def native_device(on_lost):
+            d = mock.Mock(live=True, touched=not devices)
+            d.session.over_wifi, d.session.udid = not devices, "A"
+            d.window_size.return_value = (400, 800)
+            if not devices:
+                d.close.side_effect = lambda: closing.append((ctrl.state, ctrl.message))
+            devices.append(d)
+            return d
+
+        def ready(udid):
+            asked.append(udid)
+            if len(asked) == 1:
+                ctrl.home()
+            return True
+
+        ctrl = self.controller(native=native_device)
+        busy = [True]
+        ctrl.in_use = lambda: busy[0]
+        with mock.patch.object(control, "CABLE_S", 0.01), mock.patch.object(ctrl, "IDLE_CHECK", 0.02), \
+                mock.patch.object(usb, "cable_ready", ready):
+            ctrl.start()
+            self.until(lambda: ctrl.state == control.READY)
+            for change in (lambda: setattr(devices[0], "touched", False), lambda: busy.clear() or busy.append(False)):
+                time.sleep(0.6)  # a finger is down; then something is being recorded
+                self.assertEqual((len(devices), asked), (1, []))
+                change()
+            self.until(lambda: len(devices) == 2 and ctrl.state == control.READY)
+            self.assertIn("USB", ctrl.message)
+            devices[0].close.assert_called_once()
+            time.sleep(0.6)
+        self.assertEqual((len(devices), asked), (2, ["A", "A"]))  # on the cable it stays there
+        devices[0].home.assert_called_once()  # asked for while the cable was being looked at
+        self.assertEqual(closing, [(control.STARTING, control.MSG_CABLE)])
+
+    def test_goes_over_to_wifi_as_soon_as_the_cable_is_out(self):
+        devices, on_usb, seen = [], [{"A"}], []
+
+        def native_device(on_lost):
+            d = mock.Mock(live=True)
+            d.session.over_wifi, d.session.udid = not on_usb[0], "A"
+            devices.append(d)
+            return d
+
+        def look():
+            seen.append(1)
+            return set() if len(seen) == 3 else on_usb[0]  # one look that fails is not a pulled cable
+
+        ctrl = self.controller(native=native_device)
+        with mock.patch.object(control, "CABLE_S", 0.02), mock.patch.object(control, "RETRY_S", 60), \
+                mock.patch.object(usb, "connected_udids", look):
+            ctrl.start()
+            self.until(lambda: len(seen) > 8)
+            self.assertEqual((len(devices), ctrl.message), (1, "Connected over USB"))
+            on_usb[0] = set()
+            self.until(lambda: len(devices) == 2 and ctrl.state == control.READY)
+            self.assertEqual(ctrl.message, "Connected over Wi-Fi")
+            devices[0].close.assert_called_once()
+
     def test_an_iphone_on_the_cable_that_cannot_start_says_why(self):
         ctrl = self.controller(native=mock.Mock(side_effect=usb.UsbError("Turn on Developer Mode")))
         with mock.patch.object(usb, "connected_udids", return_value={"A"}):

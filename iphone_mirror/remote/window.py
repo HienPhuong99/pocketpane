@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import APP_DIR
+from ..lang import t
 from . import tunnel
 
 log = logging.getLogger(__name__)
@@ -64,9 +65,9 @@ class Question(QDialog):
         self.setWindowTitle("PocketPane")
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.setAttribute(Qt.WA_QuitOnClose, False)  # the app may be in the tray, with no other window
-        text = QLabel(f"<p>A device ({name}) wants to see and control {what}.</p><p>Allow it only if it shows this "
-                      f"number:</p><h1 align=center>{code}</h1>", wordWrap=True)
-        no, self.yes = QPushButton("Refuse", default=True), QPushButton("Allow", autoDefault=False, enabled=False)
+        text = QLabel("<p>" + t(f"A device ({name}) wants to see and control {what}.") + "</p><p>"
+                      + t("Allow it only if it shows this number:") + f"</p><h1 align=center>{code}</h1>", wordWrap=True)
+        no, self.yes = QPushButton(t("Refuse"), default=True), QPushButton(t("Allow"), autoDefault=False, enabled=False)
         no.clicked.connect(self.reject)
         self.yes.clicked.connect(self.accept)
         QTimer.singleShot(1000, self, lambda: self.yes.setEnabled(True))
@@ -88,7 +89,7 @@ class Bar(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setStyleSheet("Bar{background:#b3261e}QLabel{color:white;font-weight:600}")
         self.setAttribute(Qt.WA_StyledBackground)
-        button = QPushButton("End")
+        button = QPushButton(t("End"))
         button.clicked.connect(end)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 6, 6, 6)
@@ -137,17 +138,17 @@ class RemoteControl(QObject):
                 self.notify("Remote control", f"It is on already. End it first ({HOTKEY}).")
             return
         self.what = what
-        self.what_name = "this PC" if what == "pc" else "the iPhone"
+        self.what_name = t("this PC" if what == "pc" else "the iPhone")
         box = self.box = QDialog(self.parent(), Qt.WindowStaysOnTopHint)
-        box.setWindowTitle(f"Control {self.what_name} from another device")
+        box.setWindowTitle(t(f"Control {self.what_name} from another device"))
         box.setAttribute(Qt.WA_DeleteOnClose)
-        self.far = QRadioButton("From anywhere, over the Internet", checked=True)
-        self.near = QRadioButton("On the same Wi-Fi (fastest; the browser warns once about the certificate)")
-        self.away = QCheckBox("I will not be at this PC: ask for a PIN instead of asking me")
+        self.far = QRadioButton(t("From anywhere, over the Internet"), checked=True)
+        self.near = QRadioButton(t("On the same Wi-Fi (fastest; the browser warns once about the certificate)"))
+        self.away = QCheckBox(t("I will not be at this PC: ask for a PIN instead of asking me"))
         self.note = QLabel(wordWrap=True)
         self.code, self.link = QLabel(alignment=Qt.AlignCenter, visible=False), QLineEdit(readOnly=True, visible=False)
-        self.code.setAccessibleName("QR code of the address below")
-        self.go = QPushButton("Start", default=True)
+        self.code.setAccessibleName(t("QR code of the address below"))
+        self.go = QPushButton(t("Start"), default=True)
         self.go.clicked.connect(self._start)
         self.far.toggled.connect(self._explain)
         layout = QVBoxLayout(box)
@@ -157,32 +158,35 @@ class RemoteControl(QObject):
         box.finished.connect(self._box_closed)
         box.show()
 
+    def _note(self, text):
+        self.note.setText(t(text))
+
     def _explain(self):
         if self.near.isChecked():
-            self.note.setText("Both devices have to be on the same network, and it should be one where you trust every "
-                              "device: another one there could pretend to be this PC. Elsewhere use the Internet.")
+            self._note("Both devices have to be on the same network, and it should be one where you trust every "
+                       "device: another one there could pretend to be this PC. Elsewhere use the Internet.")
             return
         text = ("The way there is a free Cloudflare tunnel (trycloudflare.com), under Cloudflare's terms. Picture and "
                 "input are encrypted from this PC to the browser; Cloudflare only delivers the page.")
         if not tunnel.installed(APP_DIR / "bin"):
             text += (f"\n\nStart downloads Cloudflare's program once: cloudflared {tunnel.VERSION}, {tunnel.SIZE_MB} MB, "
                      "from github.com/cloudflare/cloudflared.")
-        self.note.setText(text)
+        self._note(text)
 
     def _start(self):
         from . import server, targets  # here: they load the video libraries
 
         near, address = self.near.isChecked(), self.address()
         if address is None:
-            self.note.setText("This PC is not connected to a network.")
+            self._note("This PC is not connected to a network.")
             return
         if self.what == "iphone" and self.phone() is None:
-            self.note.setText("Turn on iPhone control first (Ctrl+U).")
+            self._note("Turn on iPhone control first (Ctrl+U).")
             return
         self.pin = None
         if self.away.isChecked():
             if self.what == "pc" and ctypes.windll.shell32.IsUserAnAdmin():
-                self.note.setText("Not while PocketPane runs as administrator: start it normally first.")
+                self._note("Not while PocketPane runs as administrator: start it normally first.")
                 return
             self.pin = f"{secrets.randbelow(10**6):06d}"
         target = targets.Pc() if self.what == "pc" else targets.Phone(self.phone, self.decoder())
@@ -201,7 +205,7 @@ class RemoteControl(QObject):
         self.far.setEnabled(False)
         self.away.setEnabled(False)
         self.go.hide()
-        self.note.setText("Preparing...")
+        self._note("Preparing...")
         threading.Thread(target=self._open_way, args=(remote, near, address), name="remote-start", daemon=True).start()
 
     def _open_way(self, remote, near, address):
@@ -236,16 +240,16 @@ class RemoteControl(QObject):
         self.code.show()
         self.link.show()
         here = self.what == "pc" and self.phone() is not None
-        text = f"Scan this with the device that is to control {self.what_name}. It works once, for 10 minutes. "
+        text = f"Scan this with the device that is to control {self.what_name}.\nIt works once, for 10 minutes."
         if here:
             text = ("The connected iPhone opens this by itself, there is nothing to scan (iOS keeps its camera black "
-                    "while PocketPane controls it). It works once, for 10 minutes. ")
+                    "while PocketPane controls it).\nIt works once, for 10 minutes.")
         elif self.what == "iphone":
             text = ("Open this on ANOTHER device: a second phone, a tablet or a computer. Not on this iPhone: it is the "
-                    "one being controlled, and iOS keeps its camera black meanwhile. It works once, for 10 minutes. ")
+                    "one being controlled, and iOS keeps its camera black meanwhile.\nIt works once, for 10 minutes.")
         text += (f"\nPIN: {self.pin} - do not send it together with the link." if self.pin
-                 else "You are asked here before anything is shown. ")
-        self.note.setText(text + "\nClosing this window ends it.")
+                 else "\nYou are asked here before anything is shown.")
+        self._note(text + "\nClosing this window ends it.")
         self.box.adjustSize()
         if here:
             self.open_on_phone(url)
@@ -285,7 +289,7 @@ class RemoteControl(QObject):
         if remote is not self.remote:
             return
         if what == "in":
-            text = f"{name} is controlling {self.what_name}"
+            text = t(f"{name} is controlling {self.what_name}")
             if self.bar is not None:
                 self.bar.say(text)
             else:
@@ -297,7 +301,7 @@ class RemoteControl(QObject):
                     self.box.close()  # it would be in the way, and the link is used up
         elif what == "out":
             if self.bar is not None:
-                self.bar.say(f"{name} is away and can come back to {self.what_name} for 10 minutes")
+                self.bar.say(t(f"{name} is away and can come back to {self.what_name} for 10 minutes"))
             left = time.monotonic()
             QTimer.singleShot(610_000, self, lambda: self._forget(remote, left))
         else:  # by itself: refused, or too many wrong PINs
@@ -308,7 +312,7 @@ class RemoteControl(QObject):
     def _say(self, text):
         self.code.hide()
         self.link.hide()
-        self.note.setText(text)
+        self._note(text)
 
     def _forget(self, remote, left):
         at = remote.gate.left_at

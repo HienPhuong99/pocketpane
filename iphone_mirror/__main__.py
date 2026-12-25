@@ -11,7 +11,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QInputDialog
 
-from . import autostart, license, net, toast
+from . import autostart, lang, license, net, toast
 from .config import APP_DIR, APP_NAME, LOG_FILE, SETTINGS_FILE, Settings, migrate_old_settings
 from .control import OFF, Controller, usb
 from .ui import Bridge, PhoneWindow
@@ -58,7 +58,7 @@ def ensure_license(settings) -> bool:
     """Ask for a license key until a valid one is stored. False if the user gives up."""
     text = "Enter your license key:"
     while not license.check(settings.get("license")):
-        key, ok = QInputDialog.getText(None, APP_NAME, text)
+        key, ok = QInputDialog.getText(None, APP_NAME, lang.t(text))
         if not ok:
             return False
         settings["license"] = key.strip()
@@ -98,6 +98,7 @@ def main():
         migrate_old_settings()
         autostart.refresh()
     settings = Settings(LOCAL_SETTINGS if args.local else SETTINGS_FILE)
+    lang.use(settings.get("language"))
     # --local (loopback-only self-test) needs no key: it cannot mirror a real iPhone
     if not args.local and not ensure_license(settings):
         return 0

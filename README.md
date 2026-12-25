@@ -121,6 +121,7 @@ Mỗi cú chạm hoặc nhấn giữ sẽ hiển thị hiệu ứng vòng tròn 
 | `Ctrl + S` | Lưu ảnh chụp màn hình (độ phân giải gốc của iPhone) |
 | `Ctrl + Shift + S` | Sao chép ảnh chụp màn hình vào clipboard |
 | `Ctrl + R` | Bắt đầu / dừng quay màn hình ra file MP4 |
+| `Ctrl + ,` | Mở cửa sổ Cài đặt |
 | `Ctrl + I` | Hiện / ẩn bảng thông số luồng phát |
 | `F11` (`Esc` để thoát) | Chế độ toàn màn hình |
 | `Ctrl + Plus` / `Ctrl + Minus` | Thay đổi kích thước cửa sổ |
@@ -144,7 +145,7 @@ Gõ yêu cầu vào ô **Ask AI** dưới cửa sổ, ví dụ *mở Cài đặt
 
 ### Menu chuột phải
 
-Đổi sang tiếng Việt trong **Language / Ngôn ngữ**. Cửa sổ hướng dẫn cài đặt và các hộp thoại điều khiển từ xa trên PC (kể cả câu hỏi Allow / Refuse) vẫn là tiếng Anh. Bảng dưới dùng tên tiếng Anh.
+Đổi sang tiếng Việt trong **Language / Ngôn ngữ**. Mọi cửa sổ và hộp thoại trên PC đều có tiếng Việt. Bảng dưới dùng tên tiếng Anh.
 
 | Mục menu | Tác dụng |
 |---|---|
@@ -153,6 +154,7 @@ Gõ yêu cầu vào ô **Ask AI** dưới cửa sổ, ví dụ *mở Cài đặt
 | `Home`, `App Switcher`, `Back`, `Spotlight`, `Notification Center`, `Control Center`, `Lock Screen` | Gửi thao tác tương ứng sang iPhone (khi đang bật điều khiển) |
 | `Volume Up` / `Volume Down` | Tăng / giảm âm lượng iPhone |
 | `Paste PC Clipboard` | Nhập nội dung clipboard trên PC sang iPhone |
+| `Copy Photos from iPhone (Cable)...` | Chép ảnh, video từ iPhone qua cáp (xem bên dưới) |
 | `Always on Top` | Giữ cửa sổ luôn nổi trên các cửa sổ khác |
 | `Sound` | Phát âm thanh từ iPhone ra loa PC |
 | `Full Screen` | Chế độ toàn màn hình (`F11`) |
@@ -169,16 +171,26 @@ Gõ yêu cầu vào ô **Ask AI** dưới cửa sổ, ví dụ *mở Cài đặt
 | `Allowed iPhones` | Bật `Only Allowed iPhones Can Connect` để chỉ iPhone bạn đã duyệt mới chiếu được (mặc định tắt). iPhone lạ bị từ chối, PC hỏi bạn có cho phép không; cho phép xong thì chọn lại PC trên iPhone. Đây là lớp chặn người lạ và bấm nhầm trong cùng mạng, không thay được mật khẩu |
 | `Open Media Folder` | Mở thư mục chứa ảnh chụp hoặc video vừa quay |
 | `Open Log` | Mở file nhật ký `%LOCALAPPDATA%\PocketPane\pocketpane.log` |
+| `Settings...` | Mở cửa sổ Cài đặt: gom các mục bật tắt ở trên vào một chỗ, và chọn một thư mục chung để lưu ảnh, video và tệp nhận được. Đổi là có hiệu lực ngay |
 | `Quit` | Thoát ứng dụng |
 
 Nếu bộ điều khiển gặp lỗi, ứng dụng sẽ hiển thị hộp thoại thông báo không chặn giao diện mang tiêu đề **"iPhone control"** kèm nội dung chi tiết, đồng thời cập nhật trạng thái trên thanh công cụ phía trên.
+
+### Chép ảnh và video qua cáp
+
+Cắm cáp, mở khóa iPhone rồi chọn **Copy Photos from iPhone (Cable)...**. Danh sách chọn sẵn những ảnh, video chưa có trên PC; có thể đổi sang 7 ngày, 30 ngày, tất cả, hoặc tự chọn bằng `Ctrl`, `Shift` + bấm. Tệp gốc được chép vào `Pictures\PocketPane\From iPhone\<năm-tháng>` và giữ nguyên ngày giờ.
+
+- Không cần Chế độ nhà phát triển, không cần bật điều khiển, dùng được trên mọi iOS. PocketPane chỉ đọc, không xóa hay sửa gì trên iPhone.
+- Ảnh, video đã chỉnh sửa được chép cả hai bản: bản gốc và bản đã chỉnh (tên `IMG_E...`).
+- Dừng giữa chừng hoặc rút cáp thì tệp đang chép dở bị bỏ, tệp đã xong được giữ và lần sau không chép lại.
+- Ảnh chỉ còn trên iCloud (bật *Tối ưu hóa dung lượng*) không có trong máy nên không hiện: hãy mở ảnh đó trên iPhone trước.
 
 ## iOS 27 trở lên: hình, tiếng và điều khiển trực tiếp
 
 Với iOS 27 trở lên, PocketPane lấy hình, tiếng và gửi chạm thẳng tới iPhone. Không cần WebDriverAgent, không cần bật Phản chiếu màn hình.
 
 1. **Lần đầu:** cắm cáp USB, bấm **Tin cậy** và bật **Chế độ nhà phát triển** trên iPhone (đã cài Apple Devices trên PC), rồi nhấn `Ctrl + U`. PocketPane tự ghi nhớ iPhone này.
-2. **Từ lần sau:** không cần cáp. Mở PocketPane khi iPhone đang thức và cùng Wi-Fi, cửa sổ tự nối. Rút cáp hay rời Wi-Fi rồi quay lại thì cửa sổ cũng tự nối lại. Không nối được qua Wi-Fi thì cắm cáp lại một lần: iPhone có thể đã quên máy này, PocketPane sẽ tự ghép lại. Tắt bằng menu **Connect to My iPhone by Itself**.
+2. **Từ lần sau:** không cần cáp. Mở PocketPane khi iPhone đang thức và cùng Wi-Fi, cửa sổ tự nối. Rút cáp hay rời Wi-Fi rồi quay lại thì cửa sổ cũng tự nối lại. Đang dùng Wi-Fi mà cắm cáp thì cửa sổ tự chuyển sang cáp, hình ngắt vài giây; nó chờ nếu bạn đang chạm, đang quay màn hình, AI đang làm hoặc có thiết bị khác đang điều khiển. Không nối được qua Wi-Fi thì cắm cáp lại một lần: iPhone có thể đã quên máy này, PocketPane sẽ tự ghép lại. Tắt bằng menu **Connect to My iPhone by Itself**.
 
 - **Chuột là ngón tay:** iPhone nhận chạm ngay khi bạn nhấn và đi theo chuột khi kéo. Kéo từ mép dưới lên để về màn hình chính, kéo lên rồi giữ để chuyển ứng dụng. Con lăn cuộn mượt. `Ctrl` + kéo là hai ngón (phóng to, thu nhỏ, xoay).
 - **PC có màn hình cảm ứng:** chạm thẳng vào hình iPhone trong cửa sổ, tối đa 5 ngón cùng lúc: chụm để phóng to, thu nhỏ, chơi game nhiều ngón.
@@ -312,6 +324,7 @@ File cấu hình `%LOCALAPPDATA%\PocketPane\settings.json` được tạo tự �
 | `audio` | `true` | Phát âm thanh của iPhone trên PC |
 | `always_on_top` | `false` | Giữ cửa sổ luôn nổi trên các cửa sổ khác |
 | `opacity` | `1.0` | Độ trong suốt của cửa sổ (`0.3` – `1.0`) |
+| `folder` | trống | Một thư mục chung để lưu ảnh, video và tệp nhận được. Để trống: `PocketPane` trong Pictures, Videos và Downloads |
 | `keep_awake` | `true` | Giữ PC không tự ngủ trong khi đang phản chiếu |
 
 File này cũng lưu vị trí cửa sổ và danh tính của thiết bị nhận (địa chỉ MAC ngẫu nhiên cùng khóa Ed25519). Xóa file này sẽ đặt lại toàn bộ cài đặt về mặc định và iPhone sẽ coi PC như một thiết bị nhận mới. Trong lần khởi chạy đầu tiên, nếu tìm thấy cài đặt cũ của ứng dụng gốc "iPhone Mirror" (`%LOCALAPPDATA%\iPhoneMirror\settings.json`), PocketPane sẽ tự động sao chép sang để iPhone vẫn nhận diện quen thuộc như cũ.
@@ -394,6 +407,8 @@ python tools/gen_fairplay.py duong\dan\toi\UxPlay\lib
 | `iphone_mirror/discovery.py` | Quảng bá dịch vụ qua mDNS |
 | `iphone_mirror/config.py` | Quản lý cấu hình và danh tính thiết bị nhận |
 | `iphone_mirror/ui.py` | Giao diện cửa sổ hình chiếc iPhone |
+| `iphone_mirror/settings_window.py` | Cửa sổ Cài đặt |
+| `iphone_mirror/photos.py` | Chép ảnh, video từ iPhone qua cáp |
 | `iphone_mirror/record.py` | Ghi màn hình và âm thanh ra file MP4 |
 | `iphone_mirror/autostart.py` | Khởi động cùng Windows (khóa registry `HKCU\...\Run`, tự cập nhật khi đổi chỗ thư mục) |
 | `pocketpane.pyw` | Trình khởi chạy không console hoạt động từ mọi thư mục (dùng cho Start with Windows) |

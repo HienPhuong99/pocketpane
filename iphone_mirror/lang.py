@@ -27,6 +27,8 @@ VI = {
     "Copying needs iOS 27 or later": "Cần iOS 27 trở lên để sao chép",
     "This needs iOS 27 or later": "Cần iOS 27 trở lên",
     "Copied to the PC: {}": "Đã chép sang PC: {}",
+    "The cable is in: switching to it...": "Đã cắm cáp: đang chuyển sang cáp...",
+    "The cable is out: switching to Wi-Fi...": "Đã rút cáp: đang chuyển sang Wi-Fi...",
     "No text was copied on the iPhone": "iPhone chưa chép chữ nào",
     "The clipboard has no text": "Clipboard không có chữ",
     "Only the first {} characters are pasted": "Chỉ dán {} ký tự đầu",
@@ -99,6 +101,13 @@ VI = {
         "Đang gắn Developer Disk Image (lần đầu phải tải về)...",
     "Starting WebDriverAgent on the iPhone...": "Đang mở WebDriverAgent trên iPhone...",
     "Waiting for WebDriverAgent to answer...": "Đang chờ WebDriverAgent trả lời...",
+    "Could not list the USB devices:": "Không đọc được danh sách thiết bị USB:",
+    "Could not read the Developer Mode status:": "Không đọc được trạng thái Chế độ nhà phát triển:",
+    "Could not list the apps on the iPhone:": "Không đọc được danh sách ứng dụng trên iPhone:",
+    "Could not mount the Developer Disk Image:": "Không gắn được Developer Disk Image:",
+    "Could not start pymobiledevice3: {}": "Không chạy được pymobiledevice3: {}",
+    "pymobiledevice3 {} timed out": "pymobiledevice3 {} chờ quá lâu",
+    "Download failed: {}": "Tải về bị lỗi: {}",
     # instead of the picture
     "iPhone is locked": "iPhone đang khóa",
     "Unlock your iPhone to continue": "Mở khóa iPhone để tiếp tục",
@@ -188,6 +197,162 @@ VI = {
     "Quit": "Thoát",
     "Show Window": "Hiện cửa sổ",
     "Hide Window": "Ẩn cửa sổ",
+    "Copy Photos from iPhone (Cable)...": "Chép ảnh từ iPhone (qua cáp)...",
+    "Settings...": "Cài đặt...",
+    # copying photos
+    "Copy Photos from iPhone": "Chép ảnh từ iPhone",
+    "Not on this PC yet": "Chưa có trên PC này",
+    "Last 7 days": "7 ngày qua",
+    "Last 30 days": "30 ngày qua",
+    "All": "Tất cả",
+    "Copy": "Chép",
+    "Photo": "Ảnh",
+    "on this PC": "đã có trên PC",
+    "{} chosen, {}. They are copied to {}": "Đã chọn {} mục, {}. Sẽ chép vào {}",
+    "There are no photos on this iPhone.": "iPhone này không có ảnh nào.",
+    "Everything is on this PC already.": "Mọi ảnh và video đã có trên PC này.",
+    "Photos that are only in iCloud are not listed: open them on the iPhone first.":
+        "Ảnh chỉ còn trên iCloud không hiện ở đây: hãy mở ảnh đó trên iPhone trước.",
+    "Copying. Leave the cable in.": "Đang chép. Đừng rút cáp.",
+    "There is not enough space on this PC.": "PC này không đủ chỗ trống.",
+    "{} could not be read from the iPhone, the others are copied. Click Read Again.":
+        "Có {} mục không đọc được từ iPhone, các mục còn lại đã chép xong. Hãy bấm Đọc lại.",
+    "edited": "đã chỉnh sửa",
+    "Could not open the folder": "Không mở được thư mục",
+    "Could not save: {}": "Không lưu được: {}",
+    "Photos copied": "Đã chép ảnh",
+    "New on this PC: {}": "Mới trên PC này: {}",
+    # settings
+    "Settings": "Cài đặt",
+    "This PC": "PC này",
+    "Save to": "Lưu vào",
+    "Pictures, Videos and Downloads": "Pictures, Videos và Downloads",
+    "Change...": "Đổi...",
+    "Default": "Mặc định",
+    "Picture and Sound": "Hình và âm thanh",
+    "Frame Rate": "Số hình mỗi giây",
+    "Window": "Cửa sổ",
+    # setting up the control
+    "Set Up iPhone Control": "Cài đặt điều khiển iPhone",
+    "Controlling the iPhone with the mouse and keyboard needs a USB cable the first time. Up to iOS 26 it always needs "
+    "the cable, and WebDriverAgent, a small helper app installed on the iPhone with your Apple ID. Work through the "
+    "list; it re-checks by itself.":
+        "Lần đầu điều khiển iPhone bằng chuột và bàn phím thì cần cáp USB. Từ iOS 26 trở xuống luôn cần cáp, và cần "
+        "WebDriverAgent, một ứng dụng phụ nhỏ cài lên iPhone bằng Apple ID của bạn. Hãy làm lần lượt theo danh sách; "
+        "cửa sổ này tự kiểm tra lại.",
+    "PocketPane's iPhone tools": "Công cụ iPhone của PocketPane",
+    "Apple USB driver (Apple Devices / iTunes)": "Driver USB của Apple (Apple Devices / iTunes)",
+    "iPhone connected and trusted": "Đã cắm iPhone và đã tin cậy",
+    "Developer Mode on the iPhone": "Chế độ nhà phát triển trên iPhone",
+    "WebDriverAgent installed on the iPhone": "WebDriverAgent đã cài trên iPhone",
+    "WebDriverAgent signature still valid": "Chữ ký WebDriverAgent còn hạn",
+    "Start control": "Bật điều khiển",
+    'Install "Apple Devices" from the Microsoft Store, or iTunes from apple.com if the Store says your Windows is too '
+    'old ("Get iTunes"), open it once with the iPhone connected, then click Check again.':
+        'Cài "Apple Devices" từ Microsoft Store, hoặc iTunes từ apple.com nếu Store báo Windows quá cũ ("Tải iTunes"), '
+        'mở lên một lần khi đang cắm iPhone, rồi bấm Kiểm tra lại.',
+    'Connect the iPhone with a USB cable, unlock it and tap "Trust" (then enter the passcode).':
+        'Cắm iPhone bằng cáp USB, mở khóa rồi chạm "Tin cậy" (sau đó nhập mật mã).',
+    'Click "Show Developer Mode", then on the iPhone: Settings > Privacy & Security > Developer Mode > On. The phone '
+    'restarts; unlock it and tap Turn On.':
+        'Bấm "Hiện Chế độ nhà phát triển", rồi trên iPhone: Cài đặt > Quyền riêng tư & Bảo mật > Chế độ nhà phát triển '
+        '> Bật. Máy khởi động lại; hãy mở khóa và chạm Bật.',
+    'Click "Download WebDriverAgent", then install the downloaded WebDriverAgentRunner.ipa with Sideloadly '
+    '(sideloadly.io) using your Apple ID. A free Apple ID works for 7 days at a time.':
+        'Bấm "Tải WebDriverAgent", rồi cài file WebDriverAgentRunner.ipa vừa tải bằng Sideloadly (sideloadly.io) với '
+        'Apple ID của bạn. Apple ID miễn phí dùng được 7 ngày mỗi lần.',
+    "Install WebDriverAgentRunner.ipa again with Sideloadly to renew it (free Apple ID: every 7 days).":
+        "Cài lại WebDriverAgentRunner.ipa bằng Sideloadly để gia hạn (Apple ID miễn phí: 7 ngày một lần).",
+    'Click "Turn on control". The first start also downloads the Developer Disk Image (needs Internet). If the iPhone '
+    'says "Untrusted Developer": Settings > General > VPN & Device Management > your Apple ID > Trust, then try again.':
+        'Bấm "Bật điều khiển". Lần đầu còn tải Developer Disk Image (cần Internet). Nếu iPhone báo "Nhà phát triển '
+        'không đáng tin cậy": Cài đặt > Cài đặt chung > Quản lý VPN & Thiết bị > Apple ID của bạn > Tin cậy, rồi thử '
+        'lại.',
+    "WebDriverAgent is not installed.": "Chưa cài WebDriverAgent.",
+    "Apple's USB service is not running.": "Dịch vụ USB của Apple chưa chạy.",
+    "{}  (several iPhones connected: the first one is used)": "{}  (đang cắm nhiều iPhone: dùng máy đầu tiên)",
+    "Not needed on iOS {}.": "Không cần trên iOS {}.",
+    "Not needed: this iPhone is controlled directly.": "Không cần: iPhone này được điều khiển trực tiếp.",
+    "Could not read the expiry date (it is checked when control starts).":
+        "Không đọc được ngày hết hạn (sẽ kiểm tra khi bật điều khiển).",
+    "Expired on {}.": "Đã hết hạn ngày {}.",
+    "Valid until {} ({} days left).": "Còn hạn đến {} (còn {} ngày).",
+    "Get Apple Devices": "Tải Apple Devices",
+    "Get iTunes": "Tải iTunes",
+    "Show Developer Mode": "Hiện Chế độ nhà phát triển",
+    "Download WebDriverAgent": "Tải WebDriverAgent",
+    "Open Sideloadly": "Mở Sideloadly",
+    "Turn on control": "Bật điều khiển",
+    "Checking...": "Đang kiểm tra...",
+    "Check again": "Kiểm tra lại",
+    'Everything is set up. Click "Turn on control".': 'Đã sẵn sàng. Hãy bấm "Bật điều khiển".',
+    "Next: {}.": "Bước tiếp theo: {}.",
+    "Working...": "Đang làm...",
+    "The Developer Mode switch is now visible. On the iPhone: Settings > Privacy & Security > Developer Mode > On, then "
+    "Restart. After the restart unlock it and tap Turn On.":
+        "Nút Chế độ nhà phát triển đã hiện. Trên iPhone: Cài đặt > Quyền riêng tư & Bảo mật > Chế độ nhà phát triển > "
+        "Bật, rồi Khởi động lại. Sau đó mở khóa và chạm Bật.",
+    "Could not show the Developer Mode switch": "Không hiện được nút Chế độ nhà phát triển",
+    "Saved {}. Install it with Sideloadly using your Apple ID.":
+        "Đã lưu {}. Hãy cài bằng Sideloadly với Apple ID của bạn.",
+    "Failed: {}": "Bị lỗi: {}",
+    # control from another device
+    "Remote control": "Điều khiển từ xa",
+    "Remote control ended": "Đã kết thúc điều khiển từ xa",
+    "It is on already. End it first ({}).": "Đang bật rồi. Hãy kết thúc trước ({}).",
+    "this PC": "PC này",
+    "the iPhone": "iPhone",
+    "Control {} from another device": "Điều khiển {} từ thiết bị khác",
+    "From anywhere, over the Internet": "Từ bất cứ đâu, qua Internet",
+    "On the same Wi-Fi (fastest; the browser warns once about the certificate)":
+        "Cùng Wi-Fi (nhanh nhất; trình duyệt cảnh báo chứng chỉ một lần)",
+    "I will not be at this PC: ask for a PIN instead of asking me":
+        "Tôi không ngồi ở PC này: hỏi mã PIN thay vì hỏi tôi",
+    "QR code of the address below": "Mã QR của địa chỉ bên dưới",
+    "Start": "Bắt đầu",
+    "End": "Kết thúc",
+    "Refuse": "Từ chối",
+    "Both devices have to be on the same network, and it should be one where you trust every device: another one there "
+    "could pretend to be this PC. Elsewhere use the Internet.":
+        "Hai thiết bị phải cùng mạng, và nên là mạng mà bạn tin mọi thiết bị: máy khác trong mạng có thể giả làm PC này. "
+        "Ở nơi khác hãy dùng Internet.",
+    "The way there is a free Cloudflare tunnel (trycloudflare.com), under Cloudflare's terms. Picture and input are "
+    "encrypted from this PC to the browser; Cloudflare only delivers the page.":
+        "Kết nối đi qua đường hầm miễn phí của Cloudflare (trycloudflare.com), theo điều khoản của Cloudflare. Hình và "
+        "thao tác được mã hóa từ PC này đến trình duyệt; Cloudflare chỉ chuyển trang web.",
+    "Start downloads Cloudflare's program once: cloudflared {}, {} MB, from github.com/cloudflare/cloudflared.":
+        "Khi bấm Bắt đầu, chương trình của Cloudflare được tải về một lần: cloudflared {}, {} MB, từ "
+        "github.com/cloudflare/cloudflared.",
+    "This PC is not connected to a network.": "PC này chưa kết nối mạng.",
+    "Turn on iPhone control first (Ctrl+U).": "Hãy bật điều khiển iPhone trước (Ctrl+U).",
+    "Not while PocketPane runs as administrator: start it normally first.":
+        "Không dùng được khi PocketPane chạy với quyền quản trị: hãy mở lại bình thường.",
+    "Preparing...": "Đang chuẩn bị...",
+    "The tunnel was lost.": "Đường hầm bị mất kết nối.",
+    "It did not work: {}": "Không được: {}",
+    "Scan this with the device that is to control {}.": "Quét mã này bằng thiết bị sẽ điều khiển {}.",
+    "It works once, for 10 minutes.": "Mã dùng được một lần, trong 10 phút.",
+    "The connected iPhone opens this by itself, there is nothing to scan (iOS keeps its camera black while PocketPane "
+    "controls it).":
+        "iPhone đang kết nối sẽ tự mở trang này, không cần quét (iOS tắt camera khi PocketPane đang điều khiển).",
+    "Open this on ANOTHER device: a second phone, a tablet or a computer. Not on this iPhone: it is the one being "
+    "controlled, and iOS keeps its camera black meanwhile.":
+        "Hãy mở trên THIẾT BỊ KHÁC: điện thoại thứ hai, máy tính bảng hoặc máy tính. Không mở trên iPhone này: nó là máy "
+        "đang được điều khiển, và iOS tắt camera trong lúc đó.",
+    "PIN: {} - do not send it together with the link.": "PIN: {} - đừng gửi chung với đường link.",
+    "You are asked here before anything is shown.": "PC này sẽ hỏi bạn trước khi cho xem bất cứ thứ gì.",
+    "Closing this window ends it.": "Đóng cửa sổ này là kết thúc.",
+    "A device ({}) wants to see and control {}.": "Một thiết bị ({}) muốn xem và điều khiển {}.",
+    "Allow it only if it shows this number:": "Chỉ cho phép nếu thiết bị đó hiện đúng số này:",
+    "{} is controlling {}": "{} đang điều khiển {}",
+    "{} is controlling {}.": "{} đang điều khiển {}.",
+    "{} is away and can come back to {} for 10 minutes": "{} tạm ngắt, có thể quay lại {} trong 10 phút",
+    "It has ended, and this code does not work any more. Close this window and start again.":
+        "Đã kết thúc, mã này không dùng được nữa. Hãy đóng cửa sổ này và bắt đầu lại.",
+    "Nobody controls {} from outside any more.": "Không còn ai điều khiển {} từ bên ngoài.",
+    # license
+    "Enter your license key:": "Nhập mã bản quyền:",
+    "That key is not valid or has expired.": "Mã này không đúng hoặc đã hết hạn.",
     # dialogs
     "New iPhone": "iPhone mới",
     '"{}" wants to show its screen on this PC.': '"{}" muốn chiếu màn hình lên PC này.',

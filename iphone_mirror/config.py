@@ -42,6 +42,7 @@ DEFAULTS = {
     "ai_allowed_google": False,  # ... and that Gemini is
     "ai_saved": [],  # requests kept for the menu; replace the list, never change it in place
     "recent_apps": [],  # bundle ids opened with Ctrl+O, the last one first
+    "folder": "",  # where everything is saved; "" = Pictures, Videos and Downloads, see save_folder
     "notifications": True,  # show the iPhone's notifications on this PC (iOS 27+)
     "language": "",  # en or vi; "" = as Windows, see lang.use
     "license": "",  # key from tools/make_key.py, asked for at the first start
@@ -61,6 +62,11 @@ def migrate_old_settings(path: Path = SETTINGS_FILE, old: Path = OLD_APP_DIR / "
     except OSError as e:
         log.warning("could not copy old settings: %s", e)
         return False
+
+
+def save_folder(settings, kind) -> Path:
+    """kind: Pictures, Videos or Downloads. The app's own folder there, unless the user chose one for everything."""
+    return Path(settings.get("folder") or Path.home() / kind / APP_NAME)
 
 
 class Settings:
