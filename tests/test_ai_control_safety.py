@@ -312,7 +312,7 @@ class AxTreeTest(unittest.TestCase):
         self.assertEqual(self.sess.list_elements(limit=4).truncated, None)
         self.assertEqual(self.sess.list_elements(limit=3).truncated, "limit")
         toolkit = tools.IphoneMcpToolkit(mock.Mock(get_session=lambda: self.sess))
-        res = json.loads(toolkit.call_tool("iphone_list_elements", {"limit": 3})["content"][0]["text"])
+        res = json.loads(toolkit.call_tool("iphone_list_elements", {"limit": 3})["content"][0]["text"].split("\n")[0])
         self.assertEqual((res["count"], res["truncated"]), (3, "limit"))
 
     def test_tap_element_does_not_tap_what_covers_it(self):

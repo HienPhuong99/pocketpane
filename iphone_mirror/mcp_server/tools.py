@@ -62,8 +62,36 @@ def _req_str(args: dict[str, Any], key: str, allow_empty: bool = False) -> str:
     return val
 
 
+def _json(data: Any) -> str:
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))  # tokens cost
+
+
+def _row(el: dict[str, Any]) -> str:
+    """An element in one short line: a quarter of its JSON. Texts stay quoted, so that a line break in one
+    cannot pass for another element. The id is told only where there is no text to find the element by."""
+    label, value = el.get("label") or "", el.get("value") or ""
+    parts = [str(el.get("type") or ""), _json(label) if label else ""]
+    if value and value != label:
+        parts.append("=" + _json(value))
+    if not (label or value) and el.get("id"):
+        parts.append("id=" + _json(el["id"]))
+    parts += ["disabled"] * (el.get("enabled") is False) + ["selected"] * bool(el.get("selected"))
+    if el.get("point"):
+        parts.append("@{:.0f},{:.0f}".format(*map(math.floor, el["point"])))  # rounded up it could be off the screen
+    return " ".join(filter(None, parts))
+
+
+def _lean(data: Any) -> Any:
+    if isinstance(data, dict):
+        return _row(data) if "label" in data else {k: _lean(v) for k, v in data.items()}
+    return [_lean(v) for v in data] if isinstance(data, list) else data
+
+
 def _text_result(data: Any, is_error: bool = False) -> dict[str, Any]:
-    text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False, separators=(",", ":"))  # tokens cost
+    """JSON; the elements of a screen follow it, one per line."""
+    data = _lean(data)
+    rows = data.pop("elements", []) if isinstance(data, dict) else []
+    text = "\n".join([data if isinstance(data, str) else _json(data), *rows])
     return {"content": [{"type": "text", "text": text}], "isError": is_error}
 
 
@@ -74,7 +102,7 @@ def _image_result(png_bytes: bytes, meta: dict[str, Any], extra_text: dict[str, 
     return {
         "content": [
             {"type": "image", "data": base64.b64encode(png_bytes).decode("ascii"), "mimeType": "image/png"},
-            {"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)},
+            {"type": "text", "text": _json(payload)},
         ],
         "isError": False,
     }
@@ -127,8 +155,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "iphone_list_elements",
         "description": (
-            "List the UI elements on the screen, alerts included, with type, label, value and tap point (well under "
-            "a second on iOS 27+; prefer it to a screenshot). Rows further down a list are not included: use "
+            "List the UI elements on the screen, alerts included, one per line: type \"label\" =\"value\" @x,y (where to "
+            "tap). Well under a second on iOS 27+; prefer it to a screenshot. Rows further down a list are not included: use "
             "iphone_scroll_collect, or iphone_tap_element with scroll. If the result has 'truncated', elements are missing."
         ),
         "inputSchema": {
@@ -159,7 +187,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "iphone_list_apps",
-        "description": "List installed apps (name and bundle_id) on the iPhone.",
+        "description": "List installed apps on the iPhone, one per line: bundle_id name.",
         "inputSchema": {
             "type": "object",
             "properties": {"include_system": {"type": "boolean", "default": False}},
@@ -456,7 +484,7 @@ class IphoneMcpToolkit:
                 )
             if name == "iphone_list_apps":
                 apps = sess.list_apps(include_system=bool(args.get("include_system", False)))
-                return _text_result({"count": len(apps), "apps": apps})
+                return _text_result("\n".join(f"{a.get('bundle_id')} {a.get('name') or ''}" for a in apps))
             if name == "iphone_tap":
                 res = sess.tap(_req_float(args, "x"), _req_float(args, "y"), count=_opt_int(args, "count", 1))
                 return self._follow_up(sess, res, then_mode)
