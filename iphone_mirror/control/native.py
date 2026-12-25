@@ -194,6 +194,17 @@ def pt_to_hid(x: float, y: float, point_w: float, point_h: float) -> tuple[int, 
     return nx, ny
 
 
+def require_on_screen(x: float, y: float, size) -> tuple[float, float]:
+    """Refuse a touch outside the screen: moved to its edge, it would press something nobody asked for.
+    ``size(refresh)`` gives the screen size; it is read again first, as the iPhone may have been turned."""
+    fx, fy = _require_finite(x, "x"), _require_finite(y, "y")
+    for refresh in (False, True):
+        w, h = size(refresh)
+        if 0 <= fx <= w and 0 <= fy <= h:
+            return w, h
+    raise ValueError(f"({fx:g}, {fy:g}) is outside the screen, which is {w:g} x {h:g} points")
+
+
 def process_screenshot_png(
     raw_png: bytes,
     product_type: str = "",
@@ -589,7 +600,7 @@ class NativeSession:
                     runner.call(self._async_open_tunnel(), timeout=45.0)  # it lists the services anew
                 self._ddi_checked = True
                 self._read_details()
-                if not self.over_wifi and self.udid not in paired:
+                if not self.over_wifi:
                     with contextlib.suppress(Exception):  # only means no Wi-Fi control later
                         runner.call(self._async_pair_for_wifi(), timeout=10.0)
             except usb.UsbError:
@@ -619,7 +630,8 @@ class NativeSession:
             self.device_name = str(self._runner.call(self._rsd.get_value(key="DeviceName"), timeout=5.0) or "iPhone")
 
     async def _async_pair_for_wifi(self) -> None:
-        """Leave a pairing record on both sides. No question on the iPhone: it already trusts this PC."""
+        """Leave a pairing record on both sides. No question on the iPhone: it already trusts this PC.
+        At every cable: the iPhone may have forgotten its record, and then refuses Wi-Fi without a word."""
         from pymobiledevice3.lockdown import create_using_usbmux
         from pymobiledevice3.remote.tunnel_service import RemotePairingCompletedError, RemotePairingLockdownService
 
@@ -751,8 +763,8 @@ class NativeSession:
             with contextlib.suppress(BaseException):
                 await tunnel.aclose()
 
-    def _ensure_point_size(self) -> tuple[int, int]:
-        if self.point_size is None:
+    def _ensure_point_size(self, refresh: bool = False) -> tuple[int, int]:
+        if self.point_size is None or refresh:
             _, meta = self.screenshot()
             self.point_size = (int(meta["point_width"]), int(meta["point_height"]))
             self.scale = float(meta["scale"])
@@ -786,7 +798,7 @@ class NativeSession:
         """Capture PNG screenshot scaled to points (or zoomed to ``region``)."""
         with self._lock:
             self.connect()
-            raw = self._runner.call(self._async_capture_png(), timeout=20.0)
+            raw = self._runner.call(self._async_capture_png(), timeout=60.0)  # 5 MB, over a weak Wi-Fi too
             png_bytes, meta = process_screenshot_png(raw, self.product_type, region=region)
             self.point_size = (int(meta["point_width"]), int(meta["point_height"]))
             self.scale = float(meta["scale"])
@@ -807,7 +819,7 @@ class NativeSession:
         count = max(1, min(10, int(count)))
         with self._lock:
             self.connect()
-            pw, ph = self._ensure_point_size()
+            pw, ph = require_on_screen(x, y, self._ensure_point_size)
             nx, ny = pt_to_hid(x, y, pw, ph)
             self._runner.call(self._async_tap(nx, ny, count), timeout=15.0)
             self._arm_hid_timer()
@@ -825,7 +837,7 @@ class NativeSession:
         hold = max(0.2, min(10.0, float(seconds)))
         with self._lock:
             self.connect()
-            pw, ph = self._ensure_point_size()
+            pw, ph = require_on_screen(x, y, self._ensure_point_size)
             nx, ny = pt_to_hid(x, y, pw, ph)
             self._runner.call(self._async_long_press(nx, ny, hold), timeout=hold + 15.0)
             self._arm_hid_timer()
@@ -848,7 +860,7 @@ class NativeSession:
         dur = max(0.05, min(5.0, float(duration)))
         with self._lock:
             self.connect()
-            pw, ph = self._ensure_point_size()
+            pw, ph = require_on_screen(x1, y1, self._ensure_point_size)  # the end may lie outside
             nx1, ny1 = pt_to_hid(x1, y1, pw, ph)
             nx2, ny2 = pt_to_hid(x2, y2, pw, ph)
             self._runner.call(self._async_swipe(nx1, ny1, nx2, ny2, dur), timeout=dur + 15.0)
@@ -986,7 +998,7 @@ class NativeSession:
                 include_removable_apps=True,
                 include_hidden_apps=include_system,
                 include_internal_apps=include_system,
-                include_default_apps=include_system,
+                include_default_apps=True,  # without it iOS 27 leaves out every app, the user's own too
             )
         out = []
         for item in raw_apps:
@@ -994,8 +1006,7 @@ class NativeSession:
                 continue
             bid = item.get("bundleIdentifier") or item.get("CFBundleIdentifier") or ""
             name = item.get("name") or item.get("CFBundleDisplayName") or item.get("CFBundleName") or bid
-            is_default = bool(item.get("isDefaultApp") or item.get("isInternal"))
-            if not include_system and is_default:
+            if not include_system and (item.get("isFirstParty") or item.get("isInternal")):
                 continue
             out.append({
                 "bundle_id": bid,
@@ -1102,6 +1113,10 @@ class NativeSession:
                 await self._async_close_ax()
                 if last:
                     raise NativeError(f"Could not read the screen: {exc}") from exc
+                if isinstance(exc, axtree.NoAnswer):
+                    log.warning("starting the iPhone's accessibility service again: %s", exc)
+                    with contextlib.suppress(Exception):
+                        await self._async_restart_ax_service()
                 continue
             if len(elements) > 1 or last:
                 break
@@ -1129,6 +1144,15 @@ class NativeSession:
         if truncated == "timeout":
             await self._async_close_ax()
         return elements, truncated
+
+    async def _async_restart_ax_service(self) -> None:
+        """It hangs now and then and answers nobody until it is ended; iOS starts it for the next connection."""
+        from pymobiledevice3.remote.core_device.app_service import AppServiceService
+
+        async with AppServiceService(self._rsd) as svc:
+            for p in await svc.list_processes():
+                if _extract_exec_url(p.get("executableURL")).endswith("/AccessibilityAudit.framework/Support/axauditd"):
+                    await svc.send_signal_to_process(p["processIdentifier"], 9)
 
     async def _async_list_processes(self) -> None:
         from pymobiledevice3.remote.core_device.app_service import AppServiceService

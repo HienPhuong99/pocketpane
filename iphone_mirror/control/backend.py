@@ -20,12 +20,12 @@ from .native import (
     element_contains,
     match_element,
     process_screenshot_png,
+    require_on_screen,
 )
 from .wda import WDA, WDAError
 
 log = logging.getLogger(__name__)
 
-NATIVE_IOS_MIN = (27, 0)
 MAX_BATCH_STEPS = 20
 _BATCH_ACTIONS = {  # action -> parameters it cannot do without
     "sleep": (),
@@ -233,6 +233,7 @@ class WdaBackendSession:
         count = max(1, min(10, int(count)))
         with self._lock:
             self.connect()
+            require_on_screen(x, y, self._wda.window_size)
             if count == 2:
                 self._wda.double_tap(x, y)
             else:
@@ -247,6 +248,7 @@ class WdaBackendSession:
         hold_ms = round(hold * 1000)
         with self._lock:
             self.connect()
+            require_on_screen(x, y, self._wda.window_size)
             self._wda.long_press(x, y, hold_ms=hold_ms)
             return {"ok": True, "x": x, "y": y, "seconds": hold}
 
@@ -254,6 +256,7 @@ class WdaBackendSession:
         dur = max(0.05, min(5.0, _require_finite(duration, "duration")))
         with self._lock:
             self.connect()
+            require_on_screen(x1, y1, self._wda.window_size)  # the end may lie outside
             self._wda.swipe(x1, y1, x2, y2, duration_ms=max(20, round(dur * 1000)))
             return {"ok": True, "x1": x1, "y1": y1, "x2": x2, "y2": y2, "duration": dur}
 
@@ -481,7 +484,7 @@ class DeviceManager:
         mode = (self.backend_override or os.environ.get("POCKETPANE_IOS_BACKEND") or "auto").strip().lower()
         if mode in ("native", "wda"):
             return mode
-        if usb.parse_version(ios_version) >= NATIVE_IOS_MIN:
+        if usb.parse_version(ios_version) >= setup.NATIVE_IOS_MIN:
             return "native"
         return "wda"
 
@@ -551,7 +554,7 @@ class DeviceManager:
 
     def doctor(self) -> dict[str, Any]:
         """Run USB diagnostics and explain native iOS 27+ vs WDA readiness."""
-        rep = setup.check(udid=self._active_udid())
+        rep = setup.check(udid=self._active_udid(), needs_wda=lambda version: self._wanted_backend(version) == "wda")
         if not rep.device and self._wireless_udid():
             try:
                 return {**self.get_session().status(), "steps": [], "note": "Connected over Wi-Fi; no cable needed."}
@@ -561,33 +564,17 @@ class DeviceManager:
             wifi_problem = None
         ios_ver = str((rep.device or {}).get("ProductVersion") or "")
         ios_tuple = usb.parse_version(ios_ver)
-        native_eligible = ios_tuple >= NATIVE_IOS_MIN
+        native_eligible = ios_tuple >= setup.NATIVE_IOS_MIN
         backend_kind = self._wanted_backend(ios_ver) if rep.device else "auto"
-        native_mode = bool(rep.device and backend_kind == "native")
-        prereq_failed = any(
-            st.state == setup.FAIL for st in rep.steps if st.key in ("pmd3", "usbmuxd", "device", "dev_mode")
-        )
-        steps = []
-        for st in rep.steps:
-            state = st.state
-            detail = st.detail
-            how = st.how if state in (setup.FAIL, setup.WARN) else ""
-            if native_mode and not prereq_failed and st.key in ("wda", "signature"):
-                state = setup.SKIP
-                detail = "Not needed for native iOS 27+ CoreDevice control."
-                how = ""
-            steps.append({
-                "key": st.key,
-                "title": st.title,
-                "state": state,
-                "detail": detail,
-                "how": how,
-            })
-        ready = bool(rep.device) and all(
-            st["state"] in (setup.OK, setup.WARN, setup.SKIP) for st in steps if st["key"] != "start"
-        )
+        steps = [{
+            "key": st.key,
+            "title": st.title,
+            "state": st.state,
+            "detail": st.detail,
+            "how": st.how if st.state in (setup.FAIL, setup.WARN) else "",
+        } for st in rep.steps]
         return {
-            "ready": ready,
+            "ready": bool(rep.device) and rep.ready,
             "usbmuxd_reachable": usb.usbmuxd_reachable(),
             "device": rep.device,
             "udid": rep.udid,

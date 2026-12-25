@@ -184,6 +184,10 @@ async def read_message(read) -> _Frame:
     raise AXTreeError("DTX message in too many parts")
 
 
+class NoAnswer(AXTreeError):
+    pass
+
+
 # --- Elements ----------------------------------------------------------------------------------------
 
 @dataclass
@@ -283,7 +287,7 @@ class AXTree:
     def closed(self) -> bool:
         return self._reader is None or self._reader.done()
 
-    async def handshake(self, timeout: float = 8.0) -> None:
+    async def handshake(self, timeout: float = 5.0) -> None:
         self._reader = asyncio.create_task(self._read())
         await self._connection.sendall(
             message(1, 2, archive("_notifyOfPublishedCapabilities:"),
@@ -307,8 +311,9 @@ class AXTree:
             await asyncio.wait({task, self._reader}, timeout=max(0.0, timeout), return_when=asyncio.FIRST_COMPLETED)
             if task.done():
                 return task.result()
-            raise AXTreeError("the accessibility service closed the connection" if self.closed
-                              else f"the accessibility service did not answer {what} in time")
+            if self.closed:
+                raise AXTreeError("the accessibility service closed the connection")
+            raise NoAnswer(f"the accessibility service did not answer {what} in time")
         finally:
             task.cancel()
 

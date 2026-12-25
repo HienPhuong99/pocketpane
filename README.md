@@ -154,7 +154,7 @@ Nếu bộ điều khiển gặp lỗi, ứng dụng sẽ hiển thị hộp tho
 Với iOS 27 trở lên, PocketPane lấy hình, tiếng và gửi chạm thẳng tới iPhone. Không cần WebDriverAgent, không cần bật Phản chiếu màn hình.
 
 1. **Lần đầu:** cắm cáp USB, bấm **Tin cậy** và bật **Chế độ nhà phát triển** trên iPhone (đã cài Apple Devices trên PC), rồi nhấn `Ctrl + U`. PocketPane tự ghi nhớ iPhone này.
-2. **Từ lần sau:** không cần cáp. Mở PocketPane khi iPhone đang thức và cùng Wi-Fi, cửa sổ tự nối. Rút cáp hay rời Wi-Fi rồi quay lại thì cửa sổ cũng tự nối lại. Tắt bằng menu **Connect to My iPhone by Itself**.
+2. **Từ lần sau:** không cần cáp. Mở PocketPane khi iPhone đang thức và cùng Wi-Fi, cửa sổ tự nối. Rút cáp hay rời Wi-Fi rồi quay lại thì cửa sổ cũng tự nối lại. Không nối được qua Wi-Fi thì cắm cáp lại một lần: iPhone có thể đã quên máy này, PocketPane sẽ tự ghép lại. Tắt bằng menu **Connect to My iPhone by Itself**.
 
 - **Chuột là ngón tay:** iPhone nhận chạm ngay khi bạn nhấn và đi theo chuột khi kéo. Kéo từ mép dưới lên để về màn hình chính, kéo lên rồi giữ để chuyển ứng dụng. Con lăn cuộn mượt.
 - **Send Files to iPhone... / Get Files from iPhone...** (hoặc kéo tệp vào cửa sổ): mở một trang trên iPhone để tải tệp về hoặc gửi ảnh, tệp sang PC (`Downloads\PocketPane`). Máy khác quét mã QR để vào cùng trang. Trang dùng HTTP trong mạng nội bộ, nên chỉ dùng trên Wi-Fi bạn tin.

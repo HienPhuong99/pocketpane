@@ -1,5 +1,6 @@
 """Tests for the USB control setup checks (control/setup.py). No iPhone needed."""
 import datetime
+import io
 import json
 import sys
 import unittest
@@ -8,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from iphone_mirror.control import __main__ as cli  # noqa: E402
 from iphone_mirror.control import setup, usb  # noqa: E402
 
 UTC = datetime.timezone.utc
@@ -127,6 +129,17 @@ class CheckTest(unittest.TestCase):
         r = self.run_check(bundle=None)
         self.assertEqual(r.step("wda").state, setup.FAIL)
         self.assertEqual(r.step("wda").actions, [setup.A_GET_WDA, setup.A_SIDELOADLY])
+
+    def test_ios_27_needs_no_wda(self):
+        with mock.patch("sys.stdout", io.StringIO()) as out, mock.patch.object(usb, "usbmuxd_address", return_value=("127.0.0.1", 1)):
+            r = self.run_check(devices=(dict(DEV, ProductVersion="27.3.1"),), bundle=None)
+            with mock.patch.object(setup, "check", return_value=r):
+                self.assertEqual(cli.cmd_doctor(mock.Mock(ip=None)), 0)
+        self.assertTrue(r.ready)
+        self.assertEqual((r.step("wda").state, r.step("signature").state), (setup.SKIP, setup.SKIP))
+        self.assertEqual(r.step("start").actions, [setup.A_START])
+        self.assertNotIn("FAIL", out.getvalue())
+        self.assertNotIn("not answering", out.getvalue())
 
     def test_signature_expired(self):
         r = self.run_check(expires=NOW - datetime.timedelta(hours=1))

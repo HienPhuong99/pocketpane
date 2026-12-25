@@ -49,6 +49,7 @@ HOW = {
 }
 
 
+NATIVE_IOS_MIN = (27, 0)  # controlled directly from here on, before that through WebDriverAgent
 DEV_MODE_OFF = "Developer Mode is off."
 NO_WDA = "WebDriverAgent is not installed."
 
@@ -184,7 +185,11 @@ def apple_actions(build=None):
     return [A_GET_APPLE, A_GET_ITUNES] if build >= APPLE_DEVICES_MIN_BUILD else [A_GET_ITUNES]
 
 
-def check(cancel=None, now=None, udid=None) -> Report:
+def needs_wda(ios_version):
+    return usb.parse_version(ios_version) < NATIVE_IOS_MIN
+
+
+def check(cancel=None, now=None, udid=None, needs_wda=needs_wda) -> Report:
     """Run every check, stopping at the first failure (later steps stay TODO)."""
     steps = [Step(k) for k in TITLES]
     report = Report(steps)
@@ -251,6 +256,11 @@ def check(cancel=None, now=None, udid=None) -> Report:
         s["dev_mode"].state = OK
         if (17, 0) <= ios < (17, 4):
             s["dev_mode"].state, s["dev_mode"].detail = WARN, usb.MSG_IOS_17_EARLY
+
+    if not needs_wda(dev.get("ProductVersion")):
+        for key in ("wda", "signature"):
+            s[key].state, s[key].detail = SKIP, "Not needed: this iPhone is controlled directly."
+        return done()
 
     try:
         bundle = report.bundle = usb.find_wda_bundle(udid, cancel=cancel)

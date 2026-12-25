@@ -31,8 +31,8 @@ from pymobiledevice3.remote.core_device.screen_stream import (
 
 from ..video import avcc_to_annexb
 from . import usb
-from .backend import NATIVE_IOS_MIN
 from .native import HID_MAX, NativeSession, claim_live
+from .setup import NATIVE_IOS_MIN
 from .wda import WDA, WDAError
 
 log = logging.getLogger(__name__)

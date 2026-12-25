@@ -398,13 +398,15 @@ class WirelessTest(unittest.TestCase):
             sess._tunnel, sess._rsd = mock.Mock(rsd=1, aclose=mock.AsyncMock()), mock.Mock()
             sess._rsd.peer_info = {"Services": {axtree.SERVICE: {}}, "Properties": {"OSVersion": "27.3"}}
 
-        sess._async_open_tunnel = open_tunnel
+        sess._async_open_tunnel, sess._async_pair_for_wifi = open_tunnel, mock.AsyncMock()
         self.assertEqual(sess.connect()["connection"], "usb")
+        sess._async_pair_for_wifi.assert_awaited_once()  # although this PC has a record: the iPhone may have lost its own
         sess.connect()
         usb.connected_udids.return_value = set()  # cable pulled
         sess._tunnel.rsd = None
         self.assertEqual(sess.connect()["connection"], "wifi")
         self.assertEqual(opened, [False, True])
+        sess._async_pair_for_wifi.assert_awaited_once()
 
 
 if __name__ == "__main__":
