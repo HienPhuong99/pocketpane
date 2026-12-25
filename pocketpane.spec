@@ -27,13 +27,16 @@ def slim(toc):
     return [entry for entry in toc if "PySide6" not in entry[0] or not any(name in entry[0] for name in UNUSED_QT)]
 
 
-app = Analysis(["pocketpane.pyw"], datas=[("iphone_mirror/remote/page", "iphone_mirror/remote/page")], excludes=EXCLUDES)
+app = Analysis(["pocketpane.pyw"], excludes=EXCLUDES, datas=[
+    ("iphone_mirror/remote/page", "iphone_mirror/remote/page"), ("iphone_mirror/icon.png", "iphone_mirror"),
+])
 ctl = Analysis(
     ["pocketpane_control.py"],
     datas=datas, binaries=binaries, hiddenimports=hidden, excludes=EXCLUDES,
 )
 
-exe_app = EXE(PYZ(app.pure), app.scripts, exclude_binaries=True, name="PocketPane", console=False)
+exe_app = EXE(PYZ(app.pure), app.scripts, exclude_binaries=True, name="PocketPane", console=False,
+              icon="iphone_mirror/icon.ico")
 exe_ctl = EXE(PYZ(ctl.pure), ctl.scripts, exclude_binaries=True, name="pocketpane-control", console=True)
 
 COLLECT(exe_app, slim(app.binaries), slim(app.datas), exe_ctl, ctl.binaries, ctl.datas, name="PocketPane")

@@ -67,9 +67,11 @@ from .share import FileShare
 
 log = logging.getLogger(__name__)
 
-SHADOW = 22  # px around the phone for the drop shadow
-BAR = 40  # px above the phone for the hover bar
-DOCK = 40  # px below the phone (and its shadow) for the buttons and Ask AI
+SHADOW = 22  # px around the phone: its rim of glass and the drop shadow of that. Drags from an edge start here
+BAR = 40  # px above the phone for the top bar
+DOCK = 50  # px below the phone (and its rim) for Ask AI
+WING = 44  # px to the right of the phone (and its rim) for the buttons
+RAIL = ("control", "back", "home2", "apps", "stats", "rec", "shot", "remote", "files")
 FRAME_H = BAR + 2 * SHADOW + DOCK  # what the window is higher than the phone
 DEFAULT_ASPECT = 1179 / 2556  # iPhone portrait
 
@@ -111,6 +113,8 @@ PASTE_MAX = 2000  # characters typed by one Ctrl+V (WDA types ~60/s: about half 
 VK_OEM_PLUS, VK_OEM_MINUS, VK_ADD, VK_SUBTRACT = 0xBB, 0xBD, 0x6B, 0x6D
 
 GREEN, ORANGE, RED = QColor("#30d158"), QColor("#ff9f0a"), QColor("#ff453a")
+INK = QColor("#141824")  # on the glass
+GLASS = 0.48  # how white it is. What is behind it is not blurred: Windows 10 only blurs whole rectangles
 OPACITIES = (1.0, 0.9, 0.75, 0.5)
 # stream quality presets: label -> requested (width, height); the iPhone scales its screen into it
 QUALITIES = (("720p", 1280, 720), ("1080p", 1920, 1080), ("1440p", 2560, 1440))
@@ -185,23 +189,21 @@ def text_width(size: int, bold: bool, text: str) -> int:
     return metrics(size, bold).horizontalAdvance(text)
 
 
-def app_icon(size: int = 64) -> QIcon:
-    pm = QPixmap(size, size)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.scale(size / 64, size / 64)
-    g = QLinearGradient(0, 0, 64, 64)
-    g.setColorAt(0, QColor("#5e5ce6"))
-    g.setColorAt(1, QColor("#bf5af2"))
-    p.setBrush(g)
-    p.setPen(QPen(QColor("#1c1c1e"), 3))
-    p.drawRoundedRect(QRectF(16, 3, 32, 58), 9, 9)
-    p.setBrush(QColor("#1c1c1e"))
-    p.setPen(Qt.NoPen)
-    p.drawRoundedRect(QRectF(26, 8, 12, 4), 2, 2)
-    p.end()
-    return QIcon(pm)
+@functools.cache
+def app_icon() -> QIcon:
+    return QIcon(str(Path(__file__).with_name("icon.png")))
+
+
+def ink(alpha: int) -> QColor:
+    return QColor(INK.red(), INK.green(), INK.blue(), alpha)
+
+
+def pill(p, rect, alpha=190):
+    """A denser piece of glass, which keeps what is on it readable over anything."""
+    p.setPen(QPen(QColor(255, 255, 255, 170), 1))
+    p.setBrush(QColor(255, 255, 255, alpha))
+    r = min(rect.width(), rect.height()) / 2
+    p.drawRoundedRect(rect, r, r)
 
 
 # ---------------------------------------------------------------- input helpers
@@ -331,8 +333,8 @@ class PhoneWindow(QWidget):
         self._chat = QLineEdit(self)
         self._chat.setFocusPolicy(Qt.ClickFocus)  # the keyboard is the iPhone's until it is clicked
         self._chat.setMaxLength(2000)
-        self._chat.setStyleSheet("QLineEdit { background: transparent; border: none; color: #f2f2f7; "
-                                 "placeholder-text-color: rgba(235, 235, 245, 150); }")
+        self._chat.setStyleSheet("QLineEdit { background: transparent; border: none; color: #141824; "
+                                 "placeholder-text-color: rgba(20, 24, 36, 190); }")
         self._chat.setPlaceholderText(t(ASK))
         self._chat.setFont(font(9))
         self._chat.returnPressed.connect(self._ask_ai)
@@ -342,7 +344,7 @@ class PhoneWindow(QWidget):
         self._answer.setTextFormat(Qt.PlainText)
         self._answer.setWordWrap(True)
         self._answer.setFont(font(9))
-        self._answer.setStyleSheet("background: rgba(30, 30, 34, 238); color: #f2f2f7; border-radius: 12px; padding: 10px;")
+        self._answer.setStyleSheet("background: rgba(248, 250, 255, 240); color: #141824; border-radius: 14px; padding: 10px;")
         self._answer.setToolTip(t("Click to close"))
         self._answer.mousePressEvent = lambda _: self._answer.hide()
         self._answer.hide()
@@ -420,7 +422,7 @@ class PhoneWindow(QWidget):
             return
         w, h = self.phone_size()
         center = self.geometry().center()
-        self.setFixedSize(w + 2 * SHADOW, h + FRAME_H)
+        self.setFixedSize(w + 2 * SHADOW + WING, h + FRAME_H)
         if keep_center:
             g = self.geometry()
             g.moveCenter(center)
@@ -565,7 +567,7 @@ class PhoneWindow(QWidget):
             self.kbps = (total - self._bytes0) * 8 / 1000 / (now - self._fps_t)
             self._bytes0 = total
             self._frames, self._fps_t = 0, now
-            everything = everything or self.hover  # the fps in the top bar
+            everything = everything or self._bar_on()  # the fps in it
         if everything:
             self.update()
         else:  # the shadow and the top bar are not painted again
@@ -810,7 +812,9 @@ class PhoneWindow(QWidget):
 
         if e.region().intersects(self._dock_rect().adjusted(0, -SHADOW, 0, 0).toAlignedRect()):
             self._paint_dock(p)
-        if self.hover:
+        if e.region().intersects(self._rail_rect().toAlignedRect()):
+            self._paint_rail(p)
+        if self._bar_on():
             # a new frame repaints only the phone screen; the bar above it is still on screen
             if e.region().intersects(self._bar_rect().toAlignedRect()):
                 self._paint_bar(p)
@@ -821,7 +825,7 @@ class PhoneWindow(QWidget):
         p.end()
 
     def _chrome(self, rect, r, outline) -> list:
-        """Drop shadow and bezel, drawn once per window size instead of every frame.
+        """The glass with its drop shadow, and the bezel, drawn once per window size instead of every frame.
 
         Both show only in a frame around the phone screen (the picture covers the inside), so
         only that frame is kept: a band along the top and the bottom, which hold the rounded
@@ -830,7 +834,7 @@ class PhoneWindow(QWidget):
         drawing one is a plain copy. outline: with the black line that edges a mirrored picture."""
         dpr = self.devicePixelRatioF()
         key = (self.width(), self.height(), dpr, self.fullscreen, rect.x(), rect.y(), rect.width(), rect.height(), r,
-               outline)
+               outline, self._dock_on())
         if self._chrome_cache is not None and self._chrome_cache[0] == key:
             return self._chrome_cache[1]
 
@@ -841,8 +845,6 @@ class PhoneWindow(QWidget):
         left, top, right, bottom = 0, 0, dev(self.width()), dev(self.height())
         if self.fullscreen:  # no shadow: only the bezel, which hugs the phone screen
             left, top, right, bottom = max(left, x0 - 2), max(top, y0 - 2), min(right, x1 + 2), min(bottom, y1 + 2)
-        else:
-            bottom = min(bottom, y1 + dev(SHADOW))  # the dock has no shadow
         c = math.ceil(r * dpr) + 2  # height of a rounded corner
         edge = math.ceil(2 * dpr)  # how far the bezel reaches into the picture
         boxes = (
@@ -853,10 +855,25 @@ class PhoneWindow(QWidget):
         )
 
         def shadow(sp):
+            glass, gr = self._glass_rect(), min(r + 12, 32 if rect.height() < 300 else 46)
             sp.setPen(Qt.NoPen)
-            for i in range(SHADOW, 0, -2):
-                sp.setBrush(QColor(0, 0, 0, int(34 * (1 - i / SHADOW) ** 2) + 2))
-                sp.drawRoundedRect(rect.adjusted(-i, -i + 6, i, i + 6), r + i, r + i)
+            for i in range(8, 0, -2):
+                sp.setBrush(QColor(0, 0, 0, 22 - 2 * i))
+                sp.drawRoundedRect(glass.adjusted(-i, -i + 2, i, i + 2), gr + i, gr + i)
+            sp.setCompositionMode(QPainter.CompositionMode_Clear)  # none of it shows through the glass
+            sp.drawRoundedRect(glass, gr, gr)
+            sp.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            fill, rim = (QLinearGradient(glass.topLeft(), glass.bottomRight()) for _ in range(2))
+            fill.setColorAt(0, QColor(255, 255, 255, round(255 * min(1, GLASS + 0.1))))
+            fill.setColorAt(0.4, QColor(255, 255, 255, round(255 * GLASS)))
+            rim.setColorAt(0, QColor(255, 255, 255, 235))
+            rim.setColorAt(1, QColor(255, 255, 255, 117))
+            sp.setBrush(fill)
+            sp.setPen(QPen(QColor(10, 20, 50, 60), 1))
+            sp.drawRoundedRect(glass, gr, gr)
+            sp.setBrush(Qt.NoBrush)
+            sp.setPen(QPen(QBrush(rim), 1.4))
+            sp.drawRoundedRect(glass.adjusted(1, 1, -1, -1), gr - 1, gr - 1)
 
         def bezel(sp):
             sp.setBrush(Qt.NoBrush)
@@ -888,25 +905,23 @@ class PhoneWindow(QWidget):
         return pieces
 
     def _paint_placeholder(self, p, rect, r):
-        g = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        g.setColorAt(0.0, QColor("#2b1d3f"))
-        g.setColorAt(0.55, QColor("#16131f"))
-        g.setColorAt(1.0, QColor("#0b0b10"))
         p.setPen(Qt.NoPen)
-        p.setBrush(g)
+        p.setBrush(QColor("#05060b"))
         p.drawRoundedRect(rect, r, r)
-        glow = QRadialGradient(rect.center() + QPointF(0, -rect.height() * 0.12), rect.width() * 0.6)
-        glow.setColorAt(0, QColor(140, 110, 255, 70))
-        glow.setColorAt(1, QColor(140, 110, 255, 0))
-        p.setBrush(glow)
-        p.drawRoundedRect(rect, r, r)
+        for x, y, color in ((0.1, 0.1, "#1c48c9"), (0.95, 0.2, "#5f27c4"), (0.8, 0.9, "#a3185a"), (0.05, 0.85, "#0b6e5a")):
+            glow = QRadialGradient(rect.x() + x * rect.width(), rect.y() + y * rect.height(), rect.width() * 0.85)
+            glow.setColorAt(0, QColor(color))
+            glow.setColorAt(1, QColor("#00" + color[1:]))
+            p.setBrush(glow)
+            p.drawRoundedRect(rect, r, r)
 
         # dynamic island
         iw, ih = rect.width() * 0.32, rect.width() * 0.09
         p.setBrush(QColor("#000000"))
         p.drawRoundedRect(QRectF(rect.center().x() - iw / 2, rect.y() + rect.width() * 0.035, iw, ih), ih / 2, ih / 2)
 
-        self._paint_airplay_glyph(p, rect)
+        s = round(rect.width() * 0.34)
+        app_icon().paint(p, QRect(round(rect.center().x() - s / 2), round(rect.y() + rect.height() * 0.36 - s / 2), s, s))
         name = self.info.get("name") or self.settings["name"]
         if self.state == "starting":
             title, sub = "Starting...", "Preparing the AirPlay receiver"
@@ -933,8 +948,8 @@ class PhoneWindow(QWidget):
             p.setFont(font(8))
             p.setPen(QColor(255, 255, 255, 90))
             p.drawText(
-                QRectF(rect.x(), rect.bottom() - rect.width() * 0.16, rect.width(), 20),
-                Qt.AlignHCenter,
+                QRectF(rect.x() + 20, rect.bottom() - rect.width() * 0.2, rect.width() - 40, 34),
+                Qt.AlignHCenter | Qt.TextWordWrap,
                 t("PC: " + ", ".join(addrs) + "  -  iPhone and PC must be on the same Wi-Fi"),
             )
 
@@ -975,22 +990,6 @@ class PhoneWindow(QWidget):
             self.settings["fps"] = fps
         self.settings.save()
         self._hint("Applies the next time the iPhone connects")
-
-    def _paint_airplay_glyph(self, p, rect):
-        s = rect.width() * 0.2
-        cx, cy = rect.center().x(), rect.y() + rect.height() * 0.36
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(255, 255, 255, 220), max(2.0, s * 0.07), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        top = cy - s * 0.5
-        p.drawRoundedRect(QRectF(cx - s * 0.62, top, s * 1.24, s * 0.75), s * 0.08, s * 0.08)
-        tri = QPainterPath()
-        tri.moveTo(cx, cy + s * 0.05)
-        tri.lineTo(cx + s * 0.3, cy + s * 0.45)
-        tri.lineTo(cx - s * 0.3, cy + s * 0.45)
-        tri.closeSubpath()
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 230))
-        p.drawPath(tri)
 
     def _center_text(self, p, rect, title, sub):
         title, sub = t(title), t(sub)
@@ -1055,45 +1054,59 @@ class PhoneWindow(QWidget):
             p.drawEllipse(pt(at), 11, 11)
         p.restore()
 
-    # hover bar: [label .......... control  home  pin  -  x]
+    # All on one piece of glass around the iPhone: the bar above it, the buttons to its right, Ask AI below it.
+    # In full screen there is only the bar, with the mouse at the top.
+    def _glass_rect(self) -> QRectF:
+        return self.phone_rect().adjusted(-12, -BAR - 12, WING + 12, DOCK + 12 if self._dock_on() else 12)
+
+    # bar: [label ............. (control  home)  pin  -  x]
+    def _bar_on(self):
+        return self.hover or not self.fullscreen
+
     def _bar_rect(self) -> QRectF:
         rect = self.phone_rect()
-        top = rect.y() + 8 if self.fullscreen else SHADOW + 2
+        top = rect.y() + 8 if self.fullscreen else SHADOW - 6
         return QRectF(rect.x() + 6, top, rect.width() - 12, BAR - 10)
 
     def _buttons(self):
         b = self._bar_rect()
-        names = ("control", "home", "pin", "min", "close")
+        names = ("control", "home") * self.fullscreen + ("pin", "min", "close")
         s = min(b.height(), max(18.0, (b.width() - 40) / len(names)))
         y = b.center().y() - s / 2
         right = b.right() - max(0.0, (b.height() - s) / 2)
         return {n: QRectF(right - (len(names) - i) * s, y, s, s) for i, n in enumerate(names)}
 
     def _button_at(self, pos):
-        for name, r in {**(self._buttons() if self.hover else {}), **self._dock_buttons()}.items():
+        for name, r in {**(self._buttons() if self._bar_on() else {}), **self._rail_buttons(), **self._dock_buttons()}.items():
             if r.contains(pos):
                 return name
         return None
 
-    # dock: [back  home  apps | Ask AI............ send]
+    def _rail_rect(self) -> QRectF:
+        rect, glass = self.phone_rect(), self._glass_rect()
+        if rect.height() < 300:  # a small one on its side: the buttons need all the height
+            return QRectF(rect.right() + 16, glass.y() + 6, 34, glass.height() - 12)
+        return QRectF(rect.right() + 16, rect.y(), 34, rect.height() - 6)
+
+    def _rail_buttons(self):
+        if self.fullscreen:
+            return {}
+        b = self._rail_rect()
+        step = min(46.0, (b.height() - 8) / len(RAIL))
+        s = min(32.0, step)
+        top = b.center().y() - step * len(RAIL) / 2 + (step - s) / 2
+        return {n: QRectF(b.center().x() - s / 2, top + i * step, s, s) for i, n in enumerate(RAIL)}
+
     def _dock_on(self):
         return (self._control_ready() or self.ai.busy) and not self.fullscreen
 
     def _dock_rect(self) -> QRectF:
         rect = self.phone_rect()
-        return QRectF(rect.x() + 6, rect.bottom() + SHADOW, rect.width() - 12, DOCK - 6)
+        return QRectF(rect.x() + 6, rect.bottom() + SHADOW, rect.width() - 12, 34)
 
     def _dock_buttons(self):
-        if not self._dock_on():
-            return {}
         b = self._dock_rect()
-        s = min(b.height(), b.width() / 5)
-        y = b.center().y() - s / 2
-        names = ("back", "home2", "apps")
-        if b.width() < 250 and (self._writing() or self.ai.busy):
-            names = ()  # the line needs the room
-        at = {n: QRectF(b.x() + 4 + i * s, y, s, s) for i, n in enumerate(names)}
-        return {**at, "ai": QRectF(b.right() - s - 2, y, s, s)}
+        return {"ai": QRectF(b.right() - 36, b.y(), 34, 34)} if self._dock_on() else {}
 
     def _writing(self):
         """The keyboard is the Ask AI line's."""
@@ -1107,8 +1120,9 @@ class PhoneWindow(QWidget):
         if not at:
             if self._writing():
                 self.setFocus()
+            self.update()  # the glass ends higher
             return
-        left = at["apps"].right() + 8 if "apps" in at else self._dock_rect().x() + 12
+        left = self._dock_rect().x() + 12
         self._chat.setGeometry(QRectF(left, at["ai"].y(), max(0, at["ai"].x() - left), at["ai"].height()).toRect())
         self.update()
 
@@ -1122,38 +1136,24 @@ class PhoneWindow(QWidget):
         at = self._dock_buttons()
         if not at:
             return
-        b = self._dock_rect()
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(30, 30, 34, 225))
-        p.drawRoundedRect(b, b.height() / 2, b.height() / 2)
-        line = QRectF(self._chat.geometry()).adjusted(-6, 4, at["ai"].width() - 2, -4)
-        p.setBrush(QColor(255, 255, 255, 22))
-        p.drawRoundedRect(line, line.height() / 2, line.height() / 2)
-        if self._hover_btn in at:
-            r = at[self._hover_btn]
-            p.setBrush(QColor(255, 255, 255, 34))
-            p.drawEllipse(r.center(), r.width() * 0.42, r.width() * 0.42)
-        k = at["ai"].width() / 34
-        p.setPen(QPen(QColor(255, 255, 255, 220), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(Qt.NoBrush)
-        if "back" in at:
-            c = at["back"].center()
-            p.drawPolygon([c + QPointF(x * k, y * k) for x, y in ((-5.5, 0), (3.5, -5.5), (3.5, 5.5))])
-            p.drawEllipse(at["home2"].center(), 5.6 * k, 5.6 * k)
-            c = at["apps"].center()
-            p.drawRoundedRect(QRectF(c.x() - 5 * k, c.y() - 5 * k, 10 * k, 10 * k), 2 * k, 2 * k)
+        pill(p, self._dock_rect())
         c = at["ai"].center()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#0a6cf0" if self._hover_btn == "ai" else "#007aff"))
+        p.drawEllipse(c, 13, 13)
         if self.ai.busy:  # stop
-            p.setBrush(QColor(255, 255, 255, 220))
-            p.drawRoundedRect(QRectF(c.x() - 4 * k, c.y() - 4 * k, 8 * k, 8 * k), 1.5 * k, 1.5 * k)
+            p.setBrush(Qt.white)
+            p.drawRoundedRect(QRectF(c.x() - 4, c.y() - 4, 8, 8), 1.5, 1.5)
         else:  # send
-            p.drawPolyline([c + QPointF(x * k, y * k) for x, y in ((-4.5, -0.5), (0, -5), (4.5, -0.5))])
-            p.drawLine(c + QPointF(0, -5 * k), c + QPointF(0, 5.5 * k))
+            p.setPen(QPen(Qt.white, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolyline([c + QPointF(x, y) for x, y in ((-4.5, -0.5), (0, -5), (4.5, -0.5))])
+            p.drawLine(c + QPointF(0, -5), c + QPointF(0, 5.5))
         # the handle of the bottom edge
         rect = self.phone_rect()
         lit = self._hover_btn == "edge"
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 255, 255, 235 if lit else 130))
+        p.setBrush(ink(200 if lit else 110))
         w, h = rect.width() * (0.42 if lit else 0.36), 5
         p.drawRoundedRect(QRectF(rect.center().x() - w / 2, rect.bottom() + SHADOW / 2 - h / 2 - 1, w, h), h / 2, h / 2)
 
@@ -1312,58 +1312,108 @@ class PhoneWindow(QWidget):
             return QColor(GREEN)
         if st == STARTING:
             c = QColor(ORANGE)
-            c.setAlphaF(0.35 + 0.65 * (0.5 + 0.5 * math.sin(time.monotonic() * 2 * math.pi / 1.1)))
+            if self.hover:  # it pulses only then: see _needs_anim
+                c.setAlphaF(0.35 + 0.65 * (0.5 + 0.5 * math.sin(time.monotonic() * 2 * math.pi / 1.1)))
             return c
         if st == ERROR:
             return QColor(RED)
-        return QColor(255, 255, 255, 220)
+        return QColor(0, 0, 0, 0)
 
     def _paint_bar(self, p):
         b = self._bar_rect()
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(30, 30, 34, 225))
-        p.drawRoundedRect(b, b.height() / 2, b.height() / 2)
+        pill(p, b, 215 if self.fullscreen else 190)
         btn = self._buttons()
+        p.setPen(Qt.NoPen)
+        p.setBrush(self._control_color() if self.control_state != OFF else ink(90))
+        p.drawEllipse(QPointF(b.x() + 15, b.center().y()), 3.5, 3.5)
 
         bar_font = (9, True)
         p.setFont(font(*bar_font))
-        text_rect = QRectF(b.x() + 14, b.y(), max(0.0, btn["control"].left() - b.x() - 18), b.height())
+        left = b.x() + 25
+        text_rect = QRectF(left, b.y(), max(0.0, next(iter(btn.values())).left() - left - 4), b.height())
         labels = self._bar_labels()
         label = next((t for t in labels if text_width(*bar_font, t) <= text_rect.width()), None)
         if label is None:
             label = metrics(*bar_font).elidedText(labels[-1], Qt.ElideRight, int(text_rect.width()))
-        p.setPen(QColor(255, 255, 255, 220))
+        p.setPen(ink(235))
         p.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, label)
+        for name, r in btn.items():
+            self._paint_button(p, name, r)
 
-        s = btn["close"].width()
-        k = s / 30  # glyph scale
-        if self._hover_btn in btn:
+    def _paint_rail(self, p):
+        at = self._rail_buttons()
+        if at:
+            pill(p, self._rail_rect())
+        for name, r in at.items():
+            self._paint_button(p, name, r)
+
+    def _paint_button(self, p, name, r):
+        c, k = r.center(), r.width() / 32
+
+        def at(x, y):
+            return c + QPointF(x * k, y * k)
+
+        def box(x, y, w, h, round_=2.0):
+            p.drawRoundedRect(QRectF(at(x, y), at(x + w, y + h)), round_ * k, round_ * k)
+
+        if name == self._hover_btn:
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 34))
-            p.drawEllipse(btn[self._hover_btn].center(), s * 0.42, s * 0.42)
-
-        self._paint_hand(p, btn["control"].center() + QPointF(0.8 * k, 0.4 * k), k * 0.95, self._control_color())
-
-        white = QColor(255, 255, 255, 220)
-        d = 4.5 * k
-        c = btn["home"].center()
-        home_on = self.control_state == READY
-        p.setPen(QPen(white if home_on else QColor(255, 255, 255, 110), 1.6))
+            p.setBrush(ink(30))
+            p.drawEllipse(c, 14 * k, 14 * k)
+        usable = {"home": self._control_ready, "home2": self._control_ready, "back": self._control_ready,
+                  "apps": self._control_ready, "remote": self._live, "shot": lambda: self.image is not None}.get(name)
+        color = ink(225 if usable is None or usable() else 95)
+        p.setPen(QPen(color, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.setBrush(Qt.NoBrush)
-        p.drawEllipse(c, 5.6 * k, 5.6 * k)
-
-        pen = QPen(white, 1.6, Qt.SolidLine, Qt.RoundCap)
-        p.setPen(pen)
-        c = btn["close"].center()
-        p.drawLine(QPointF(c.x() - d, c.y() - d), QPointF(c.x() + d, c.y() + d))
-        p.drawLine(QPointF(c.x() - d, c.y() + d), QPointF(c.x() + d, c.y() - d))
-        c = btn["min"].center()
-        p.drawLine(QPointF(c.x() - d, c.y()), QPointF(c.x() + d, c.y()))
-        c = btn["pin"].center()
-        on = self.settings.get("always_on_top", False)
-        p.setBrush(white if on else Qt.NoBrush)
-        p.drawEllipse(QPointF(c.x(), c.y() - 1.6 * k), 3.6 * k, 3.6 * k)
-        p.drawLine(QPointF(c.x(), c.y() + 2.0 * k), QPointF(c.x(), c.y() + 6.4 * k))
+        if name == "control":
+            p.setPen(Qt.NoPen)
+            p.setBrush(self._control_color())
+            p.drawEllipse(c, 13.5 * k, 13.5 * k)
+            self._paint_hand(p, at(0.8, 0.4), k * 0.9, color)
+        elif name in ("home", "home2"):
+            p.drawEllipse(c, 5.6 * k, 5.6 * k)
+        elif name == "back":
+            p.drawPolygon([at(-5.5, 0), at(3.5, -5.5), at(3.5, 5.5)])
+        elif name == "apps":
+            box(-5, -5, 10, 10)
+        elif name == "stats":
+            if self.show_stats:
+                p.setBrush(ink(45))
+            p.drawEllipse(c, 7 * k, 7 * k)
+            p.drawLine(at(0, -0.5), at(0, 3.4))
+            p.drawPoint(at(0, -3.4))
+        elif name == "rec":
+            on = self.rx is not None and self.rx.recorder is not None
+            p.drawEllipse(c, 7 * k, 7 * k)
+            p.setPen(Qt.NoPen)
+            p.setBrush(RED)
+            if on:
+                box(-3.2, -3.2, 6.4, 6.4, 1.2)
+            else:
+                p.drawEllipse(c, 4 * k, 4 * k)
+        elif name == "shot":
+            box(-7.5, -4.5, 15, 11, 2.5)
+            p.drawPolyline([at(-3, -4.8), at(-1.8, -7), at(1.8, -7), at(3, -4.8)])
+            p.drawEllipse(at(0, 1), 2.8 * k, 2.8 * k)
+        elif name == "remote":  # a QR code
+            for x, y in ((-6.5, -6.5), (1.5, -6.5), (-6.5, 1.5)):
+                box(x, y, 5, 5, 1)
+            for x, y in ((2, 2), (6, 2), (4, 4), (2, 6), (6, 6)):
+                p.drawPoint(at(x, y))
+        elif name == "files":  # up, out of a tray
+            p.drawLine(at(0, -7), at(0, 2.5))
+            p.drawPolyline([at(-3.5, -3.5), at(0, -7), at(3.5, -3.5)])
+            p.drawPolyline([at(-6.5, 1), at(-6.5, 6), at(6.5, 6), at(6.5, 1)])
+        elif name == "close":
+            p.drawLine(at(-4.5, -4.5), at(4.5, 4.5))
+            p.drawLine(at(-4.5, 4.5), at(4.5, -4.5))
+        elif name == "min":
+            p.drawLine(at(-4.5, 0), at(4.5, 0))
+        elif name == "pin":
+            if self.settings.get("always_on_top", False):
+                p.setBrush(color)
+            p.drawEllipse(at(0, -1.6), 3.6 * k, 3.6 * k)
+            p.drawLine(at(0, 2), at(0, 6.4))
 
     @staticmethod
     def _paint_hand(p, c, k, color):
@@ -1380,7 +1430,7 @@ class PhoneWindow(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(color)
         p.drawPath(path)
-        p.setPen(QPen(QColor(30, 30, 34, 200), 1.0 * max(1.0, k)))
+        p.setPen(QPen(QColor(255, 255, 255, 200), 1.0 * max(1.0, k)))
         for x in (1.8, 4.0):  # gaps between the folded fingers
             p.drawLine(QPointF(c.x() + x * k, c.y() - 2.2 * k), QPointF(c.x() + x * k, c.y() + 1.4 * k))
 
@@ -1841,7 +1891,9 @@ class PhoneWindow(QWidget):
                 ERROR: "iPhone control failed - click to try again (Ctrl+U)",
             }.get(self.control_state, "Control iPhone (Ctrl+U)")
         return {"back": "Back (Ctrl+B)", "home2": "Home (Ctrl+H)", "apps": "App Switcher (Ctrl+J)",
-                "ai": "Stop" if self.ai.busy else "Ask AI to do this on the iPhone", "home": "Home (Ctrl+H)", "pin": "Always on top", "min": "Minimize", "close": "Close"}[name]
+                "ai": "Stop" if self.ai.busy else "Ask AI to do this on the iPhone", "home": "Home (Ctrl+H)",
+                "stats": "Show Stream Info\tCtrl+I", "rec": "Record Screen\tCtrl+R", "shot": "Save Screenshot\tCtrl+S",
+                "remote": "Control iPhone from Another Device...", "files": "Send Files to iPhone...", "pin": "Always on top", "min": "Minimize", "close": "Close"}[name]
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MiddleButton:
@@ -1989,8 +2041,6 @@ class PhoneWindow(QWidget):
         return super().inputMethodQuery(query)
 
     def eventFilter(self, watched, e):
-        if e.type() in (QEvent.FocusIn, QEvent.FocusOut):  # of the Ask AI line: a small window makes room for it
-            QTimer.singleShot(0, self._place_chat)
         if e.type() == QEvent.KeyPress and e.key() in (Qt.Key_Up, Qt.Key_Down) and not self.ai.busy \
                 and not e.modifiers() & Qt.ControlModifier:
             at = self._asked_at + (1 if e.key() == Qt.Key_Down else -1)  # earlier requests, as in a terminal
@@ -2222,6 +2272,17 @@ class PhoneWindow(QWidget):
             self._phone("app_switcher")
         elif name == "ai":
             self.ai.stop() if self.ai.busy else self._ask_ai()
+        elif name == "stats":
+            self._toggle_stats()
+        elif name == "rec":
+            self._toggle_recording()
+        elif name == "shot":
+            self.screenshot()
+        elif name == "remote":
+            if self._needs_live():
+                self.remote.open("iphone")
+        elif name == "files":
+            self.choose_files()
         elif name == "pin":
             on = not self.settings.get("always_on_top", False)
             self.settings["always_on_top"] = on

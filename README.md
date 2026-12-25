@@ -56,14 +56,13 @@ Tại mỗi thời điểm chỉ có một phiên bản ứng dụng chạy: n�
 
 ## Thao tác trên cửa sổ
 
-Di chuột vào cửa sổ để hiện **thanh công cụ phía trên**. Từ trái sang phải bao gồm:
+iPhone nằm trong một khung kính trong suốt. Kéo khung (ngoài viền sát màn hình iPhone) để di chuyển cửa sổ.
 
-- Nhãn hiển thị tên thiết bị, tốc độ khung hình (FPS) và trạng thái điều khiển,
-- **Control** (biểu tượng bàn tay): bật hoặc tắt điều khiển USB. Màu trắng khi tắt, nhấp nháy cam khi đang khởi động, màu xanh lá khi sẵn sàng, và màu đỏ nếu gặp lỗi,
-- **Home** (hình tròn),
-- **Pin**: ghim cửa sổ luôn nổi trên cùng,
-- **Minimize**: thu nhỏ cửa sổ,
-- **Close**: đóng ứng dụng.
+- **Thanh trên:** tên thiết bị, tốc độ khung hình (FPS), trạng thái điều khiển, rồi **Pin** (luôn nổi trên cùng), **Minimize**, **Close**.
+- **Cánh phải**, từ trên xuống: **Control** (bàn tay: không màu khi tắt, cam khi đang khởi động, xanh lá khi sẵn sàng, đỏ nếu gặp lỗi), **Back**, **Home**, **App Switcher**, thông số hình, quay màn hình, chụp màn hình, điều khiển từ thiết bị khác (mã QR), gửi tệp sang iPhone.
+- **Thanh dưới:** ô **Ask AI**, hiện khi điều khiển đã sẵn sàng.
+
+Ở chế độ toàn màn hình chỉ có thanh trên, hiện khi đưa chuột lên mép trên.
 
 ### Chỉ phản chiếu màn hình (tắt điều khiển – mặc định)
 

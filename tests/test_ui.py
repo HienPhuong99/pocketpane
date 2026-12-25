@@ -358,7 +358,7 @@ class FrameDisplayTest(unittest.TestCase):
         for x, y in ((r.left() + 3, r.bottom() + 4), (r.right() - 3, r.bottom() + 4), (mid.x(), r.bottom() + 4),
                      (r.left() - 3, mid.y()), (r.right() + 3, mid.y()), (mid.x(), r.top() - 3)):
             self.assertGreater(img.pixelColor(x, y).alpha(), 0, (x, y))  # shadow
-        self.assertLess(img.pixelColor(r.left() + 1, r.top() + 1).alpha(), 60)  # rounded corner: only shadow
+        self.assertLess(img.pixelColor(r.left() + 1, r.top() + 1).alpha(), 180)  # rounded corner: only glass
         self.assertEqual(img.pixelColor(mid).alpha(), 255)
 
 
@@ -587,7 +587,7 @@ class DockTest(unittest.TestCase):
         win = self.window()
         win.hover = False  # they do not wait for the mouse to come over the window
         for name in ("back", "home2", "apps"):
-            QTest.mouseClick(win, Qt.LeftButton, pos=win._dock_buttons()[name].center().toPoint())
+            QTest.mouseClick(win, Qt.LeftButton, pos=win._rail_buttons()[name].center().toPoint())
         self.assertEqual(win.ctrl.calls, [("back",), ("home",), ("app_switcher",)])
         win.ctrl.snapshot = lambda: (ui.OFF, "", 2)
         win.on_control(ui.OFF, "")
@@ -657,21 +657,31 @@ class DockTest(unittest.TestCase):
         self.assertTrue(win.fullscreen)
         win.ai.busy = False
 
-    def test_a_small_window_makes_room_for_the_line(self):
+    def test_a_small_window_has_room_for_the_line(self):
         win = self.window()
         win.set_phone_height(340)
-        self.assertLess(win._chat.width(), 40)
         QTest.mouseClick(win, Qt.LeftButton, pos=win._dock_buttons()["ai"].center().toPoint())
-        app.processEvents()
-        win._place_chat()
         self.assertGreater(win._chat.width(), 80)
         win.grab()
         QTest.keyClick(win._chat, Qt.Key_F11)
         self.assertTrue(win.fullscreen)
 
+    def test_all_the_buttons_are_on_the_glass_and_none_covers_another(self):
+        win = self.window()
+        for aspect in (0.46, 2.17):
+            for height in (320, 720):
+                win.aspect = aspect
+                win.set_phone_height(height)
+                rects = [*win._buttons().values(), *win._rail_buttons().values(), *win._dock_buttons().values()]
+                for i, r in enumerate(rects):
+                    self.assertTrue(win._glass_rect().contains(r) and win.rect().contains(r.toAlignedRect()), (aspect, height))
+                    self.assertFalse(r.intersects(win.phone_rect()) or any(r.intersects(o) for o in rects[:i]))
+                self.assertGreater(min(r.width() for r in rects), 18)
+                win.grab()
+
     def test_two_quick_clicks_on_back_are_two_pages(self):
         win = self.window()
-        pos = win._dock_buttons()["back"].center().toPoint()
+        pos = win._rail_buttons()["back"].center().toPoint()
         QTest.mouseClick(win, Qt.LeftButton, pos=pos)
         QTest.mouseDClick(win, Qt.LeftButton, pos=pos)
         self.assertEqual(win.ctrl.calls, [("back",), ("back",)])

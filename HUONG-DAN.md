@@ -34,7 +34,7 @@ Mỗi lúc chỉ chạy được một bản app. Nếu mở thêm lần nữa, 
 
 ## 3. Thao tác với cửa sổ
 
-Rê chuột vào cửa sổ để hiện **thanh trên cùng**. Từ trái sang phải: tên thiết bị và FPS, nút **Control** (hình bàn tay, dùng cho điều khiển USB), **Home**, **Ghim** (luôn nổi trên cùng), **Thu nhỏ**, **Đóng**.
+**Thanh trên cùng**, từ trái sang phải: tên thiết bị và FPS, **Ghim** (luôn nổi trên cùng), **Thu nhỏ**, **Đóng**. **Cánh nút bên phải**, từ trên xuống: **Control** (hình bàn tay), **Quay lại**, **Home**, **Chuyển ứng dụng**, thông số hình, quay màn hình, chụp màn hình, mã QR điều khiển từ thiết bị khác, gửi tệp.
 
 | Thao tác | Tác dụng |
 |---|---|
