@@ -1,5 +1,6 @@
 """PocketPane: AirPlay screen-mirroring receiver in an iPhone-shaped window."""
 import argparse
+import ctypes
 import logging
 import os
 import sys
@@ -10,7 +11,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QInputDialog
 
-from . import autostart, license, net
+from . import autostart, license, net, toast
 from .config import APP_DIR, APP_NAME, LOG_FILE, SETTINGS_FILE, Settings, migrate_old_settings
 from .control import OFF, Controller, usb
 from .ui import Bridge, PhoneWindow
@@ -75,6 +76,8 @@ def main():
     if args.port:
         net.PORT = args.port
     setup_logging()
+    # else the taskbar puts the window with Python's, under Python's icon
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(toast.APP_ID)
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
 
