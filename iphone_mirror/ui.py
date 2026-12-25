@@ -56,7 +56,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import ai, autostart, lang
+from . import ai, autostart, lang, toast
 from .config import APP_DIR, APP_NAME
 from .control import ERROR, OFF, READY, STARTING
 from .discovery import default_address
@@ -250,6 +250,7 @@ def qr_image(text) -> QImage:
 class PhoneWindow(QWidget):
     phone_notice = Signal(str, str)  # (app, text) of a notification on the iPhone, from the connection's thread
     notice = Signal(str, str)  # (title, text) from worker threads, shown as a notification
+    clicked = Signal(object)  # what the click on a notification does, from a thread of Windows
     copied = Signal(str)  # text copied on the iPhone, from the control thread
     def __init__(self, settings, receiver_ref, controller=None):
         super().__init__()
@@ -319,14 +320,14 @@ class PhoneWindow(QWidget):
         self._rescale_timer = QTimer(self, singleShot=True, interval=RESCALE_MS, timeout=self._rescale)
         self._rec_timer = QTimer(self, interval=500, timeout=self._rec_tick)  # REC clock in the top bar
         self._saved_folder = None  # opened when the "saved" notification is clicked
-        self._clicked = self._open_saved_folder  # what a click on a notification does; Windows does not say on which
-        self._folder_told = -99.0  # when the last one about a file came
+        self._clicked = lambda: None  # what a click on a notification of the tray icon does: see _tell
         self._setup_win = None  # SetupWindow, created on first use
         self._asked, self._asked_at = [], 0  # requests to the AI since the start; the one shown with Up and Down
         self._draft = ""  # what was being written before Up
         lang.use(settings.get("language"))
         self.setFocusPolicy(Qt.StrongFocus)
         self.copied.connect(self._copied)
+        self.clicked.connect(lambda do: do())
         self.ai = ai.Assistant(APP_DIR / "ai", self)
         self.ai.step.connect(self._ai_step)
         self.ai.done.connect(self._ai_done)
@@ -1558,9 +1559,15 @@ class PhoneWindow(QWidget):
 
     def _show_phone_notice(self, app, text):
         if self._tray and self.settings.get("notifications", True):
-            if time.monotonic() - self._folder_told > 6:  # else that one may still be on the screen
-                self._clicked = self._show_front
-            self._tray.showMessage(app, text, app_icon(), 6000)
+            self._tell(app, text, self._show_front)
+
+    def _tell(self, title, text, click):
+        try:
+            toast.show(title, text, lambda: self.clicked.emit(click))
+        except Exception as e:  # not installed yet, say: then with "Python" above it
+            log.info("notification from the tray icon instead: %r", e)
+            self._clicked = click  # Windows does not say on which one the click was: the last
+            self._tray.showMessage(title, text, app_icon(), 6000)
 
     # ------------------------------------------------------------ iPhone control
     def _control_ready(self):
@@ -2412,17 +2419,15 @@ class PhoneWindow(QWidget):
 
     def _show_message(self, title, text):
         title, text = t(title), t(text)
-        self._clicked, self._folder_told = self._open_saved_folder, time.monotonic()
         if self._tray:
-            self._tray.showMessage(title, text, app_icon(), 6000)
+            self._tell(title, text, self._open_saved_folder)
         else:
             self._hint(text)
 
     def _notify_saved(self, title, path):
         self._saved_folder = Path(path).parent
-        self._clicked, self._folder_told = self._open_saved_folder, time.monotonic()
         if self._tray:
-            self._tray.showMessage(t(title), f"{path}\n" + t("Click to open the folder"), app_icon(), 4000)
+            self._tell(t(title), f"{path}\n" + t("Click to open the folder"), self._open_saved_folder)
         else:
             self._hint(title)
 

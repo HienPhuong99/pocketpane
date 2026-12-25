@@ -162,14 +162,23 @@ class PhoneNoticeTest(unittest.TestCase):
         win.ctrl = mock.Mock(live=True)
         win.ctrl.snapshot.return_value = (ui.READY, "", 1)
         win.on_control(ui.READY, "")
-        win.ctrl.wda.notices("ZALO", "Done.")  # not translated: it is not a text of this app
-        QApplication.processEvents()
-        self.assertEqual(win._tray.showMessage.call_args.args[:2], ("ZALO", "Done."))
-        self.assertEqual(win._clicked, win._show_front)
-        win._notify_saved("Saved", "C:/x/y.png")
-        win.ctrl.wda.notices("ZALO", "Hi")
-        QApplication.processEvents()
-        self.assertEqual(win._clicked, win._open_saved_folder)  # the message about the file may still be there
+        with mock.patch.object(ui.toast, "show") as show, mock.patch.object(win, "_show_front") as front, \
+                mock.patch.object(win, "_open_saved_folder") as folder:
+            win.ctrl.wda.notices("ZALO", "Done.")  # not translated: it is not a text of this app
+            QApplication.processEvents()
+            self.assertEqual(show.call_args.args[:2], ("ZALO", "Done."))
+            win._notify_saved("Saved", "C:/x/y.png")
+            show.call_args_list[0].args[2]()  # each notification does its own
+            self.assertEqual((front.call_count, folder.call_count), (1, 0))
+            show.call_args_list[1].args[2]()
+            self.assertEqual((front.call_count, folder.call_count), (1, 1))
+            win._tray.showMessage.assert_not_called()
+            show.side_effect = ImportError
+            win.ctrl.wda.notices("ZALO", "Hi")
+            QApplication.processEvents()
+            self.assertEqual(win._tray.showMessage.call_args.args[:2], ("ZALO", "Hi"))
+            win._clicked()
+            self.assertEqual(front.call_count, 2)
         with mock.patch.object(win.settings, "save", create=True):
             win._toggle_notifications()
             self.assertIsNone(win.ctrl.wda.notices)

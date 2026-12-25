@@ -7,3 +7,5 @@ sounddevice
 pymobiledevice3>=11.83,<12
 segno
 wsproto
+winrt-Windows.UI.Notifications
+winrt-Windows.Data.Xml.Dom
