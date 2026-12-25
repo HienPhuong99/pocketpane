@@ -402,7 +402,7 @@ python tools/gen_fairplay.py duong\dan\toi\UxPlay\lib
 | `iphone_mirror/setup_window.py` | Cửa sổ hướng dẫn từng bước *Set Up iPhone Control* |
 | `build.bat`, `pocketpane.spec`, `pocketpane_control.py` | Đóng gói bản chạy độc lập (PyInstaller) và điểm vào console |
 | `tests/` | Bộ kiểm thử FairPlay, WDA, ghi hình và giao diện (`python -m pytest tests`) |
-| `tools/` | Giả lập iPhone, trình tạo bảng FairPlay, công cụ đo hiệu năng vẽ và giải mã |
+| `tools/` | Thử cả ứng dụng trên iPhone thật bằng một lệnh (`tools/try_iphone.py`, cách dùng ở đầu tệp), giả lập iPhone, trình tạo bảng FairPlay, công cụ đo hiệu năng vẽ và giải mã |
 
 ## Ghi nhận đóng góp
 
