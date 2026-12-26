@@ -11,6 +11,7 @@ WDA is always on 127.0.0.1 or on the local network.
 import http.client
 import json
 import logging
+import select
 import threading
 import time
 import urllib.parse
@@ -97,6 +98,8 @@ class WDA:
                 if self._conn is None:
                     self._conn = http.client.HTTPConnection(self._host, self._port, timeout=timeout)
                 conn = self._conn
+                if conn.sock is not None and select.select([conn.sock], [], [], 0)[0]:
+                    conn.close()  # nothing was asked, so this is the end: WDA closed it while it was idle
                 reused = conn.sock is not None
                 conn.timeout = timeout
                 if conn.sock is not None:
@@ -108,10 +111,10 @@ class WDA:
                 except (http.client.HTTPException, OSError) as e:
                     conn.close()
                     self._conn = None
-                    # An idle keep-alive connection that the server already closed fails like
-                    # this on first use: retry once on a fresh connection. Never retry timeouts.
+                    # The connection may still break in the middle of an exchange. Only what just
+                    # reads is asked again: a tap or a text may have been carried out already.
                     stale = isinstance(e, (ConnectionError, http.client.BadStatusLine))
-                    if attempt == 1 and reused and stale and not isinstance(e, TimeoutError):
+                    if attempt == 1 and method == "GET" and reused and stale and not isinstance(e, TimeoutError):
                         continue
                     raise WDAError(f"{method} {path} -> {describe_error(e)}") from None
 
