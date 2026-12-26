@@ -19,7 +19,7 @@ PocketPane biến máy tính Windows thành thiết bị nhận phản chiếu m
 ## Yêu cầu hệ thống
 
 - Windows 10 hoặc Windows 11
-- [Python](https://www.python.org/downloads/) 3.11 trở lên (không bắt buộc: nếu máy chưa có, `install.bat` sẽ tự tải một bản riêng như mô tả bên dưới)
+- [Python](https://www.python.org/downloads/) 3.12 trở lên (không bắt buộc: nếu máy chưa có, `install.bat` sẽ tự tải một bản riêng như mô tả bên dưới)
 - iPhone và PC kết nối chung một mạng Wi-Fi
 
 Nếu muốn dùng thêm tính năng điều khiển qua USB, bạn cần:
@@ -35,7 +35,7 @@ Nếu muốn dùng thêm tính năng điều khiển qua USB, bạn cần:
 
 `install.bat` sẽ tự động thực hiện:
 
-- Tìm Python 3.11+ có sẵn (`python`, sau đó `py -3`; alias "python" giả của Microsoft Store sẽ tự động bị bỏ qua). Nếu máy chưa có, script sẽ tải gói Python 3.12 chính thức từ `nuget.org` (khoảng 15 MB), kiểm tra mã băm SHA-256 và giải nén vào `%LOCALAPPDATA%\PocketPane\python` mà không can thiệp vào hệ thống hay biến môi trường `PATH`.
+- Tìm Python 3.12+ có sẵn (`python`, sau đó `py -3`; alias "python" giả của Microsoft Store sẽ tự động bị bỏ qua). Nếu máy chưa có, script sẽ tải gói Python 3.12 chính thức từ `nuget.org` (khoảng 15 MB), kiểm tra mã băm SHA-256 và giải nén vào `%LOCALAPPDATA%\PocketPane\python` mà không can thiệp vào hệ thống hay biến môi trường `PATH`.
 - Tạo môi trường ảo (virtual environment) riêng tại `%LOCALAPPDATA%\PocketPane\venv`.
 - Cài đặt các thư viện cần thiết từ `requirements.txt` vào môi trường ảo đó.
 - Tạo shortcut **PocketPane** ngoài Desktop và trong Start Menu. Shortcut này chạy `pythonw -m iphone_mirror` từ thư mục mã nguồn nên sẽ không mở kèm cửa sổ dòng lệnh (console).
@@ -341,7 +341,7 @@ File này cũng lưu vị trí cửa sổ và danh tính của thiết bị nh�
 
 ## Phát triển
 
-Sử dụng môi trường ảo của ứng dụng (`%LOCALAPPDATA%\PocketPane\venv\Scripts\python.exe`) hoặc bất kỳ bản Python 3.11+ nào đã cài `requirements.txt`, và chạy các lệnh từ thư mục gốc của kho mã nguồn:
+Sử dụng môi trường ảo của ứng dụng (`%LOCALAPPDATA%\PocketPane\venv\Scripts\python.exe`) hoặc bất kỳ bản Python 3.12+ nào đã cài `requirements.txt`, và chạy các lệnh từ thư mục gốc của kho mã nguồn:
 
 ```bat
 rem Chạy bộ kiểm thử FairPlay (đối chiếu với 21 phiên ghi mẫu)
@@ -387,7 +387,7 @@ Script `build.bat` đóng gói ứng dụng bằng [PyInstaller](https://pyinsta
 - `pocketpane-control.exe`: công cụ dòng lệnh hỗ trợ điều khiển (cú pháp giống hệt `control.bat`); ứng dụng chính cũng gọi file này để chạy `pymobiledevice3`,
 - `_internal\`: chứa Python runtime và các thư viện đi kèm.
 
-Quá trình build yêu cầu có sẵn Python 3.11+ trong `PATH` và sẽ tự tạo môi trường riêng tại `.venv`. Sau khi đóng gói xong, script tự động kiểm tra sự hiện diện của plugin nền tảng Qt cũng như mọi lệnh con `pymobiledevice3` mà ứng dụng sử dụng. Bản build hiện chưa được ký số (code signing) và chưa kèm bộ cài đặt riêng.
+Quá trình build yêu cầu có sẵn Python 3.12+ trong `PATH` và sẽ tự tạo môi trường riêng tại `.venv`. Sau khi đóng gói xong, script tự động kiểm tra sự hiện diện của plugin nền tảng Qt cũng như mọi lệnh con `pymobiledevice3` mà ứng dụng sử dụng. Bản build hiện chưa được ký số (code signing) và chưa kèm bộ cài đặt riêng.
 
 Công cụ `tools/gen_fairplay.py` dùng để sinh lại hai file `iphone_mirror/fairplay/_tables.py` và `_garble.py` từ mã nguồn C *playfair* đi kèm trong UxPlay:
 

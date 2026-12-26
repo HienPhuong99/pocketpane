@@ -110,6 +110,15 @@ class CopyTest(unittest.TestCase):
         self.assertEqual(self.copy(), [])
         self.assertEqual(self.files(), files)
 
+    def test_same_name_and_size_a_second_apart_are_two_photos(self):
+        second = datetime.timedelta(seconds=1)
+        self.afc.files = {"/DCIM/100APPLE/IMG_1.JPG": (b"red", DAY), "/DCIM/101APPLE/IMG_1.JPG": (b"blu", DAY + second)}
+        self.assertEqual(len(self.copy()), 2)
+        self.assertEqual(sorted(self.files().values()), [b"blu", b"red"])
+        self.assertEqual(self.copy(), [])
+        with mock.patch.object(photos, "_on_fat", return_value=True):  # the time there may be 2 s off
+            self.assertTrue(photos.target(self.folder, self.list()[0]._replace(taken=(DAY + 2 * second).astimezone()))[1])
+
     def test_nothing_half_copied_is_left(self):
         seen = []
         with self.assertRaises(photos.Stopped):

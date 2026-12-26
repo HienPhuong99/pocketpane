@@ -1,5 +1,5 @@
 # Downloads a private copy of Python (the official "python" package on nuget.org), checks its
-# SHA-256 and unpacks it. Called by install.bat when no usable Python 3.11+ is installed.
+# SHA-256 and unpacks it. Called by install.bat when no usable Python 3.12+ is installed.
 # Done in PowerShell because curl.exe, certutil and tar.exe are not reliable with paths
 # outside the ANSI code page (e.g. a user folder with Vietnamese letters).
 #
