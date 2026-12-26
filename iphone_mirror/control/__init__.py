@@ -104,6 +104,15 @@ class Controller:
         """True: touch() follows the finger as it moves. False: only whole gestures can be sent."""
         return getattr(self.wda, "live", False) is True
 
+    @property
+    def phone_name(self):
+        """Name of the iPhone that is controlled; None if it is not known (WebDriverAgent that ran already)."""
+        wda, run = self.wda, self._run
+        if self.live:
+            return wda.session.own_name
+        session = run.usb if run is not None else None
+        return session.device.get("DeviceName") if session is not None else None
+
     def snapshot(self):
         """(state, message, serial) read together. serial goes up with every announced change,
         so a listener can tell a new error from one it has already shown."""

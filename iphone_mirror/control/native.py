@@ -536,6 +536,7 @@ class NativeSession:
         self.product_type = ""
         self.ios_version = ""
         self.device_name = "iPhone"
+        self.own_name: str | None = None  # the same, but None while the iPhone has not said it
         self.point_size: tuple[int, int] | None = None
         self.scale: float = 3.0
 
@@ -633,7 +634,8 @@ class NativeSession:
         self.product_type = str(about.get("ProductType") or "")
         self.ios_version = str(about.get("OSVersion") or "")
         with contextlib.suppress(Exception):
-            self.device_name = str(self._runner.call(self._rsd.get_value(key="DeviceName"), timeout=5.0) or "iPhone")
+            self.own_name = self._runner.call(self._rsd.get_value(key="DeviceName"), timeout=5.0) or None
+            self.device_name = str(self.own_name or "iPhone")
 
     async def _async_pair_for_wifi(self) -> None:
         """Leave a pairing record on both sides. No question on the iPhone: it already trusts this PC.

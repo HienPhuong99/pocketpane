@@ -11,7 +11,7 @@ import shutil
 import threading
 from typing import NamedTuple
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, Signal
+from PySide6.QtCore import QStorageInfo, QItemSelection, QItemSelectionModel, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -55,6 +55,11 @@ class Trouble(Exception):
     """With a text for the user."""
 
 
+def _on_fat(folder):
+    """FAT keeps times only to 2 s. ponytail: there, two photos of the same name and size within 2 s count as one."""
+    return bytes(QStorageInfo(str(folder)).fileSystemType()).upper().startswith(b"FAT")
+
+
 def target(folder, photo):
     """(where the copy goes, whether it is there already). A folder for each month: the iPhone's own numbers start
     again after IMG_9999. A different file with the same name is kept.
@@ -69,8 +74,9 @@ def target(folder, photo):
             there = path.stat()
         except OSError:
             return path, False
-        # 2 s: how exactly some file systems keep times
-        if there.st_size == photo.size and abs(there.st_mtime - photo.taken.timestamp()) <= 2:
+        # under 1 s: a cloud drive may cut the time to whole seconds. Two photos may have the same name and size
+        apart = abs(there.st_mtime - photo.taken.timestamp())
+        if there.st_size == photo.size and (apart < 1 or apart <= 2 and _on_fat(month)):
             return path, True
         n += 1
 

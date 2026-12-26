@@ -1,5 +1,7 @@
 """Tests for the PocketPane additions that do not need an iPhone. Run:  python -m pytest tests"""
+import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -38,7 +40,63 @@ def _frame(w, h, i):
     return av.VideoFrame.from_ndarray(img, format="rgb24").reformat(format="yuv420p")
 
 
+class SettingsFileTest(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "s.json"
+        self.settings = config.Settings(self.path, "PC")
+        self.settings["license"] = "KEY"
+        self.settings.save()
+
+    def test_a_save_that_fails_keeps_the_old_file(self):
+        before = self.path.read_bytes()
+        self.settings["license"] = "NEW"
+        with mock.patch.object(config.os, "fsync", side_effect=OSError("disk full")):
+            self.settings.save()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.settings.save()
+        self.assertEqual(config.Settings(self.path)["license"], "NEW")
+
+    def test_a_broken_file_is_kept(self):
+        broken = self.path.read_bytes()[:100]
+        self.path.write_bytes(broken)
+        config.Settings(self.path, "PC")
+        self.assertEqual(self.path.with_name("s.json.broken").read_bytes(), broken)
+
+
+class PythonVersionTest(unittest.TestCase):
+    def test_the_installer_wants_what_pyav_needs(self):
+        """Remote control needs PyAV 19, and that needs Python 3.12."""
+        root = Path(__file__).resolve().parent.parent
+        self.assertIn("av>=19", (root / "requirements.txt").read_text("utf-8").split())
+        probe = re.search(r'"PROBE=(.*)"', (root / "install.bat").read_text("utf-8")).group(1)
+        for version, bad in (((3, 11, 9), True), ((3, 12, 0), False)):
+            with mock.patch.object(sys, "version_info", version), self.assertRaises(SystemExit) as end:
+                exec(probe, {})
+            self.assertEqual(bool(end.exception.code), bad)
+
+
+class FullDisk(io.BytesIO):
+    room = 0
+
+    def write(self, data):
+        if self.tell() + len(data) > self.room:
+            raise OSError(28, "No space left on device")
+        return super().write(data)
+
+
 class RecorderTest(unittest.TestCase):
+    def test_a_file_that_could_not_be_finished_is_an_error(self):
+        real, disk = av.open, FullDisk()
+        disk.room = 4096
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(
+                record.av, "open", lambda path, mode, options: real(disk, mode, format="mp4", options=options)):
+            rec = record.Recorder(Path(d), audio=False, stamp="full")
+            for i in range(10):
+                rec._last_video = -1
+                rec.video(_frame(320, 640, i))
+            rec.stop()
+        self.assertTrue(rec.error)
+
     def test_records_video_and_audio(self):
         with tempfile.TemporaryDirectory() as d:
             rec = record.Recorder(Path(d), audio=True, stamp="test")

@@ -50,7 +50,7 @@ class Recorder:
         self._part_t0 = self.t0  # pts 0 of the current file
         self.dropped = 0
         self.frames = 0
-        self.error = None  # set (str) when the encoder thread failed; nothing is recorded any more
+        self.error = None  # set (str) when the file could not be written or finished; nothing is recorded any more
         self._q = queue.Queue()  # bounded for video only (see _put), so audio is never dropped
         self._last_video = -1.0
         self._shown = None  # what the iPhone shows now, also when the frame-rate cap skipped it
@@ -99,6 +99,8 @@ class Recorder:
         """Finish the file. Never blocks for long, also when the encoder thread has died."""
         self._q.put(("end", None, time.perf_counter()))  # the queue is unbounded: this cannot block
         self._thread.join(timeout=10)
+        if self._thread.is_alive():
+            self.error = self.error or "the encoder did not finish in time"
         return [p for p in self.paths if p.exists()]
 
     # ------------------------------------------------------------ encoder thread
@@ -169,12 +171,14 @@ class Recorder:
             if self._as is not None:
                 for p in self._as.encode():
                     out.mux(p)
-        except Exception:
+        except Exception as e:
             log.exception("could not finish the recording")
+            self.error = self.error or str(e) or type(e).__name__
         try:
             out.close()
-        except Exception:
+        except Exception as e:
             log.exception("could not close the recording")
+            self.error = self.error or str(e) or type(e).__name__
 
     def _encode_video(self, frame, t):
         w, h = frame.width & ~1, frame.height & ~1  # yuv420p needs even sizes

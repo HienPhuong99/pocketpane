@@ -4,7 +4,7 @@ rem PocketPane installer.
 rem Creates a Python environment in %LOCALAPPDATA%\PocketPane\venv, installs the
 rem dependencies and creates "PocketPane" shortcuts (Desktop + Start menu) that
 rem point at this folder. Run it again after moving the folder.
-rem If no Python 3.11+ is installed, a private copy of Python 3.12 (the official
+rem If no Python 3.12+ is installed, a private copy of Python 3.12 (the official
 rem "python" package on nuget.org, checked against its SHA-256) is downloaded into
 rem %LOCALAPPDATA%\PocketPane\python. Nothing is added to PATH.
 
@@ -15,12 +15,12 @@ set "VENV=%DATA%\venv"
 set "PORTABLE=%DATA%\python\tools\python.exe"
 set "PY_URL=https://www.nuget.org/api/v2/package/python/3.12.10"
 set "PY_SHA256=0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
-rem A usable Python: 3.11+, 64-bit (PySide6 has no 32-bit wheels), with pip and venv.
-set "PROBE=import sys, pip, venv; sys.exit(sys.version_info < (3, 11) or sys.maxsize < 2**32)"
+rem A usable Python: 3.12+, 64-bit (PySide6 has no 32-bit wheels), with pip and venv.
+set "PROBE=import sys, pip, venv; sys.exit(sys.version_info < (3, 12) or sys.maxsize < 2**32)"
 set "PAUSE=pause"
 if defined PP_NOPAUSE set "PAUSE=cd ."
 
-rem --- find Python 3.11+. The Microsoft Store "python" alias is only an installer
+rem --- find Python 3.12+. The Microsoft Store "python" alias is only an installer
 rem --- stub: running it fails, so every candidate is actually run, not just looked up.
 set "PY="
 call :try_python python
@@ -70,13 +70,13 @@ if not exist "%PORTABLE%" exit /b 0
 exit /b 0
 
 :check_venv
-"%VENV%\Scripts\python.exe" -c "import sys; sys.exit(sys.version_info < (3, 11))" >nul 2>nul && exit /b 0
+"%VENV%\Scripts\python.exe" -c "import sys; sys.exit(sys.version_info < (3, 12))" >nul 2>nul && exit /b 0
 echo The Python environment in "%VENV%" no longer works; creating it again...
 rmdir /s /q "%VENV%"
 exit /b 0
 
 :get_python
-echo Python 3.11 or newer was not found.
+echo Python 3.12 or newer was not found.
 echo Downloading a private copy of Python 3.12 (about 15 MB) into "%DATA%\python" ...
 set "PP_PY_URL=%PY_URL%"
 set "PP_PY_SHA256=%PY_SHA256%"
@@ -85,6 +85,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%APPDIR%\tools\get_python.p
 call :try_portable
 if defined PY exit /b 0
 :get_python_failed
-echo Could not set up Python automatically. Install Python 3.11 or newer from
+echo Could not set up Python automatically. Install Python 3.12 or newer from
 echo https://www.python.org/downloads/ (tick "Add python.exe to PATH") and run install.bat again.
 exit /b 1

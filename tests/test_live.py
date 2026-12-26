@@ -248,6 +248,33 @@ class TouchTest(unittest.TestCase):
             self.assertEqual(press.call_count, 3)
 
 
+class NamesTest(unittest.TestCase):
+    def test_who_is_shown_and_who_is_controlled(self):
+        from iphone_mirror import airplay
+        from iphone_mirror.config import Settings
+
+        events = []
+        rx = airplay.Receiver(Settings(Path(tempfile.mkdtemp()) / "s.json"), None, lambda e, i: events.append((e, i)))
+        rx.live_start("A")
+        rx._mirror_owner = mock.Mock(sent_name="B")
+        self.assertEqual(rx.mirror_name, "B")
+        rx.live_video(b"x", True, 0)
+        rx._mirror_owner = None
+        self.assertIsNone(rx.mirror_name)
+        events.clear()
+        rx.live_video(b"x", True, 0)
+        self.assertEqual(events, [("source", {"name": "A"})])
+
+        ctrl = control.Controller()
+        self.assertIsNone(ctrl.phone_name)
+        ctrl.wda = mock.Mock(live=True)
+        ctrl.wda.session.own_name = "A"
+        self.assertEqual(ctrl.phone_name, "A")
+        ctrl.wda, ctrl._run = mock.Mock(live=False), mock.Mock()
+        ctrl._run.usb.device = {"DeviceName": "C"}
+        self.assertEqual(ctrl.phone_name, "C")
+
+
 class SharedStreamTest(unittest.TestCase):
     def test_touches_use_the_stream_of_the_window_while_it_is_open(self):
         opened = []

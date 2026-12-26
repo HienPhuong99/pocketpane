@@ -44,6 +44,7 @@ class MockWDA:
         self.drop_next = False  # close the connection without answering, once
         self.status_value = {"ready": True, "ios": {"ip": "10.0.0.2"}}
         self.dead = False
+        self.close_after = False  # answer, then close the connection without saying so, once
         self.client_ports = set()
         mock_wda = self
 
@@ -75,6 +76,8 @@ class MockWDA:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+                if mock_wda.close_after:
+                    mock_wda.close_after, self.close_connection = False, True
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
@@ -329,6 +332,24 @@ class WDAClientTests(unittest.TestCase):
         self.mock.drop_next = True  # the server drops the idle connection
         self.assertTrue(self.wda.status()["ready"])  # retried on a fresh connection
         self.assertEqual(len(self.mock.client_ports), 2)
+
+    def test_a_lost_answer_does_not_repeat_a_tap(self):
+        self.wda.status()
+        self.mock.drop_next = True  # it got the request, and the answer is lost
+        before = len(self.mock.client_ports)
+        with self.assertRaises(WDAError):
+            self.wda._request("POST", "/wda/homescreen")
+        self.assertEqual(len(self.mock.client_ports), before)  # not asked again on another connection
+        self.wda.home()  # the next one works
+
+    def test_a_tap_works_after_the_idle_connection_was_closed(self):
+        self.wda.status()
+        with self.mock.lock:
+            self.mock.close_after = True
+        self.wda.status()
+        time.sleep(0.2)
+        self.wda._request("POST", "/wda/homescreen")
+        self.assertEqual([r[1] for r in self.mock.requests].count("/wda/homescreen"), 1)
 
     def test_unreachable_raises_wda_error(self):
         with WDA(f"http://127.0.0.1:{closed_port()}", timeout=3) as wda:

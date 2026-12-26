@@ -5,6 +5,7 @@ import os
 import secrets
 import shutil
 import socket
+import threading
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -72,13 +73,18 @@ def save_folder(settings, kind) -> Path:
 class Settings:
     def __init__(self, path: Path = SETTINGS_FILE, default_name: str = ""):
         self.path = path
+        self._saving = threading.Lock()  # the window and the network thread both save
         self.data = dict(DEFAULTS, name=default_name)
         APP_DIR.mkdir(parents=True, exist_ok=True)
         if path.exists():
             try:
                 self.data.update(json.loads(path.read_text(encoding="utf-8")))
-            except Exception as e:  # corrupt file: keep defaults, rewrite
+            except Exception as e:  # corrupt file: use defaults, but keep it, as it may hold the license and the identity
                 log.warning("settings.json unreadable (%s), using defaults", e)
+                try:
+                    shutil.copy2(path, path.with_name(path.name + ".broken"))
+                except OSError as why:
+                    log.warning("could not keep the unreadable settings: %s", why)
         changed = False
         if not self.data.get("name"):
             self.data["name"] = socket.gethostname() or "Windows PC"
@@ -104,8 +110,14 @@ class Settings:
         return self.data.get(k, default)
 
     def save(self):
+        part = self.path.with_name(self.path.name + ".part")
         try:
-            self.path.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+            with self._saving:  # all or nothing, also when the power fails meanwhile
+                with part.open("w", encoding="utf-8") as f:
+                    f.write(json.dumps(self.data, indent=2, ensure_ascii=False))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(part, self.path)
         except Exception as e:
             log.warning("could not save settings: %s", e)
 

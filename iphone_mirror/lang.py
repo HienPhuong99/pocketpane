@@ -45,6 +45,8 @@ VI = {
     "Recording saved": "Đã lưu video",
     "Click to open the folder": "Bấm để mở thư mục",
     "Recording stopped": "Đã dừng quay",
+    "Control is off: it is connected to {}, not to this iPhone":
+        "Tạm khóa điều khiển: đang nối với {}, không phải iPhone này",
     "Recording failed: {}": "Quay bị lỗi: {}",
     "File received": "Đã nhận tệp",
     "Saved: {}": "Đã lưu: {}",

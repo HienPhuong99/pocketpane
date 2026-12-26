@@ -1,6 +1,6 @@
 zeroconf
 cryptography
-av
+av>=19
 PySide6-Essentials
 numpy
 sounddevice

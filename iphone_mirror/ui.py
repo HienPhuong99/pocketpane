@@ -594,7 +594,13 @@ class PhoneWindow(QWidget):
             ip = info.get("ip")
             if self.ctrl is not None and ip:
                 self.ctrl.device_ip = ip  # WebDriverAgent may already listen on the phone's Wi-Fi address
+        elif event == "source":
+            self.client = info.get("name")
         elif event == "format":
+            if self.control_state == READY and self._other_phone():  # its picture replaces that of the controlled one
+                self._drop_tap()
+                self._cancel_gesture()
+                self._phone("")  # says why there is no control
             if self.state != "mirroring":
                 self.state = "connecting"
         elif event == "paused":
@@ -655,7 +661,7 @@ class PhoneWindow(QWidget):
             self._error_serial = serial
             self._show_control_error(self.control_message or "iPhone control failed.")
         self._listen_for_notices()
-        if became_ready and not self._live():
+        if became_ready and not self._live_connection():
             threading.Thread(target=self._check_expiry, name="wda-expiry", daemon=True).start()
         if changed or new_error:
             self._hint_text = ""  # the new control status replaces any older hint
@@ -1526,7 +1532,7 @@ class PhoneWindow(QWidget):
             w.activateWindow()
             return
         PhotosDialog(self, save_folder(self.settings, "Pictures") / "From iPhone",
-                     self.ctrl.wda.session.udid if self._live() and not self.ctrl.wda.session.over_wifi else None,
+                     self.ctrl.wda.session.udid if self._live_connection() and not self.ctrl.wda.session.over_wifi else None,
                      self._photos_saved).show()
 
     def _photos_saved(self, folder, count):
@@ -1593,7 +1599,7 @@ class PhoneWindow(QWidget):
         self._listen_for_notices()
 
     def _listen_for_notices(self):
-        if self._live() and (iphone := self.ctrl.wda) is not None:
+        if self._live_connection() and (iphone := self.ctrl.wda) is not None:
             iphone.notices = self.phone_notice.emit if self.settings.get("notifications", True) else None
 
     def _show_phone_notice(self, app, text):
@@ -1609,8 +1615,17 @@ class PhoneWindow(QWidget):
             self._tray.showMessage(title, text, app_icon(), 6000)
 
     # ------------------------------------------------------------ iPhone control
+    def _other_phone(self):
+        """The name of the controlled iPhone, if the window shows another one: input must not go there unseen.
+        ponytail: told apart by name, so not two iPhones with the same one; AirPlay and USB share no ID."""
+        shown, controlled = getattr(self.rx, "mirror_name", None), getattr(self.ctrl, "phone_name", None)
+        if not (isinstance(shown, str) and isinstance(controlled, str)):
+            return None
+        from .airplay import clean_name  # here: it loads the video libraries
+        return controlled if clean_name(shown) != clean_name(controlled) else None
+
     def _control_ready(self):
-        return self.ctrl is not None and self.control_state == READY
+        return self.ctrl is not None and self.control_state == READY and self._other_phone() is None
 
     def _gestures_on(self):
         """Mouse input goes to the iPhone only while control is ready and its screen is shown."""
@@ -1618,7 +1633,11 @@ class PhoneWindow(QWidget):
 
     def _live(self):
         """The finger on the iPhone follows the mouse as it moves (iOS 27+)."""
-        return self._control_ready() and getattr(self.ctrl, "live", False) is True
+        return self._control_ready() and self._live_connection()
+
+    def _live_connection(self):
+        """The same, also while the window shows another iPhone."""
+        return self.control_state == READY and getattr(self.ctrl, "live", False) is True
 
     def _toggle_control(self):
         if self.ctrl is None:
@@ -1635,6 +1654,8 @@ class PhoneWindow(QWidget):
                 self._hint("iPhone control is not available")
             elif self.control_state == STARTING:
                 self._hint("iPhone control is still starting...")
+            elif self.control_state == READY and (other := self._other_phone()):
+                self._hint(f"Control is off: it is connected to {other}, not to this iPhone")
             else:
                 self._hint("Turn on iPhone control first (Ctrl+U)")
             return
@@ -2445,13 +2466,20 @@ class PhoneWindow(QWidget):
             return
         # ponytail: stops on the GUI thread; the encoder drains at most ~3 s of queued frames
         # (Recorder.stop never blocks on a dead encoder)
+        rec = self.rx.recorder
+        died = not rec.alive
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             paths = self.rx.stop_recording()
         finally:
             QApplication.restoreOverrideCursor()
         self._rec_timer.stop()
-        if paths:
+        error = rec.error or ("the encoder stopped" if died else None)
+        if error:  # what was written until then may still be playable: a click opens the folder
+            if paths:
+                self._saved_folder = Path(paths[-1]).parent
+            self._show_message("Recording stopped", f"Recording failed: {error}")
+        elif paths:
             self._notify_saved("Recording saved", paths[-1])
         else:
             self._hint("Nothing was recorded")
@@ -2461,9 +2489,7 @@ class PhoneWindow(QWidget):
         """REC clock; also notices an encoder that failed (disk full, folder not writable)."""
         rec = self.rx.recorder if self.rx else None
         if rec is not None and not rec.alive:
-            error = rec.error or "the encoder stopped"
-            self._toggle_recording()  # finishes what was written so far
-            self._show_message("Recording stopped", f"Recording failed: {error}")
+            self._toggle_recording()  # finishes what was written so far, and says what happened
         self.update()
 
     def _show_message(self, title, text):

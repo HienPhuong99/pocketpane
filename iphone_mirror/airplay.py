@@ -8,6 +8,7 @@ import plistlib
 import struct
 import threading
 import time
+import unicodedata
 
 from . import discovery, net
 from .audio import AudioStream, Player
@@ -30,6 +31,11 @@ def _bplist(obj) -> bytes:
 def clean_id(device_id) -> str:
     """One spelling for a device ID, from the network or from a settings.json edited by hand."""
     return str(device_id or "").strip().upper()[:64]
+
+
+def clean_name(name) -> str:
+    """One spelling for the name of an iPhone, over AirPlay and from its own connection."""
+    return " ".join(unicodedata.normalize("NFC", str(name or "")).split())[:64]
 
 
 class DeviceDenied(Exception):
@@ -112,6 +118,7 @@ class Connection:
         self.mirror = None
         self.audio = None
         self.client_name = None
+        self.sent_name = None  # what the iPhone itself said, None if nothing
         self.device_id = ""
 
     # ---------------------------------------------------------------- I/O
@@ -307,7 +314,8 @@ class Connection:
         out = {}
         if "ekey" in plist and "eiv" in plist:
             # both come from the network and end up in the UI and in settings.json
-            self.client_name = " ".join(str(plist.get("name") or "").split())[:64] or "iPhone"
+            self.sent_name = clean_name(plist.get("name")) or None
+            self.client_name = self.sent_name or "iPhone"
             self.device_id = clean_id(plist.get("deviceID"))
             if not rx.is_allowed(self.device_id):
                 log.warning("refused %s (%s, %s): not an allowed device",
@@ -432,6 +440,7 @@ class Receiver:
         self._mirror_owner = None
         self._live = False  # the iPhone sends its screen itself (control/live.py)
         self._live_shown = False  # ... and that is the picture in the window
+        self._live_name = None
         self._thread = None
         self._server = None
 
@@ -522,6 +531,11 @@ class Receiver:
         self.settings.save()
 
     # ---------------------------------------------------------------- mirror ownership
+    @property
+    def mirror_name(self):
+        """Name of the iPhone that mirrors over AirPlay; None if there is none, or it did not say."""
+        return getattr(self._mirror_owner, "sent_name", None)
+
     async def claim_mirror(self, conn):
         old = self._mirror_owner
         self._mirror_owner = conn
@@ -538,7 +552,7 @@ class Receiver:
     # ---------------------------------------------------------------- the iPhone's own stream
     # Shown while no iPhone mirrors over AirPlay. Called from the thread of control/live.py.
     def live_start(self, name):
-        self._live, self._live_shown = True, False
+        self._live, self._live_shown, self._live_name = True, False, name
         if self._mirror_owner is None:
             self.emit("connecting", name=name)
 
@@ -552,6 +566,7 @@ class Receiver:
                 return False
             self.decoder.reset("hevc")
             self._live_shown = True
+            self.emit("source", name=self._live_name)  # another iPhone may have been shown before
         self.decoder.turn = turn
         self.decoder.submit(data)
         return True

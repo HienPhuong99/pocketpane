@@ -1,5 +1,5 @@
 @echo off
-rem Builds dist\PocketPane\PocketPane.exe. Needs Python 3.11+ on PATH (a developer task).
+rem Builds dist\PocketPane\PocketPane.exe. Needs Python 3.12+ on PATH (a developer task).
 rem Uses its own environment in .venv, not the app's one under %LOCALAPPDATA%: when Windows
 rem virtualizes that folder (it was created from a Store-packaged app), PyInstaller collects
 rem no Qt plugins and the built app cannot start.

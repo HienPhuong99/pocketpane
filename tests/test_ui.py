@@ -186,7 +186,59 @@ class PhoneNoticeTest(unittest.TestCase):
         self.assertIsNotNone(win.ctrl.wda.notices)
 
 
+class OtherPhoneTest(unittest.TestCase):
+    """The window shows one iPhone over AirPlay while another one is controlled."""
+
+    def window(self, shown, controlled):
+        win = make_window()
+        win.rx.mirror_name = shown
+        win.ctrl = mock.Mock(live=True, phone_name=controlled, message="")
+        win.ctrl.snapshot.return_value = (ui.READY, "", 1)
+        win.on_control(ui.READY, "")
+        return win
+
+    def click(self, win):
+        QTest.mouseClick(win, Qt.LeftButton, pos=win.phone_rect().center().toPoint())
+        QTest.keyClick(win, Qt.Key_Left)
+        win._phone("home")
+        return win.ctrl.touch.called, win.ctrl.keys.called, win.ctrl.home.called
+
+    def test_input_only_goes_to_the_iphone_that_is_shown(self):
+        for shown, controlled, goes in (("B", "A", False), ("A", "A", True), (None, "A", True), ("B", None, True),
+                                        ("Phương  X", "Phu\u031bo\u031bng X", True)):
+            with self.subTest(shown=shown, controlled=controlled):
+                self.assertEqual(self.click(self.window(shown, controlled)), (goes,) * 3)
+
+    def test_says_why_and_lifts_the_finger(self):
+        win = self.window(None, "A")
+        win._gesture_begin(win.phone_rect().center())
+        win.rx.mirror_name = "B"
+        win.on_event("format", {"width": 60, "height": 128})
+        self.assertEqual(win.ctrl.touch.call_args.args[2], "up")
+        self.assertIsNone(win._g)
+        self.assertIn("connected to A", win._bar_label())
+
+    def test_the_name_changes_back(self):
+        win = self.window(None, "A")
+        win.client = "B"
+        win.on_event("source", {"name": "A"})
+        self.assertEqual(win.client, "A")
+
+
 class RecordingFailureTest(unittest.TestCase):
+    def test_an_unfinished_file_is_not_called_saved(self):
+        win = make_window()
+        win._tray = None
+        win.rx.recorder = rec = SimpleNamespace(alive=True, error=None, seconds=3.0)
+
+        def stop_recording():
+            win.rx.recorder, rec.error = None, "disk full"  # it shows only at the end
+            return [Path(tempfile.gettempdir()) / "x.mp4"]
+
+        win.rx.stop_recording = stop_recording
+        win._toggle_recording()
+        self.assertIn("Recording failed: disk full", win._bar_label())
+
     def test_failed_encoder_stops_recording_and_tells_the_user(self):
         win = make_window()
         win._tray = None
