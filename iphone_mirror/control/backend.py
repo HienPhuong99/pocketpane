@@ -18,6 +18,7 @@ from .native import (
     _unread,
     dedupe_elements,
     element_contains,
+    element_to_tap,
     match_element,
     process_screenshot_png,
     require_on_screen,
@@ -367,7 +368,7 @@ class WdaBackendSession:
         kind: str | None = None,
         element_id: str | None = None,
         match: str = "auto",
-        index: int = 0,
+        index: int | None = None,
         scroll: str | None = None,
         max_scrolls: int = 8,
     ) -> dict[str, Any]:
@@ -383,7 +384,7 @@ class WdaBackendSession:
             max_scrolls = max(0, min(15, int(max_scrolls)))
             while True:
                 elements = self.list_elements(limit=ALL)
-                hit = match_element(elements, text=text, kind=kind, element_id=element_id, match=match, index=index)
+                hit = element_to_tap(elements, index, text=text, kind=kind, element_id=element_id, match=match)
                 if hit is not None:
                     pt = hit.get("point")
                     if isinstance(pt, (list, tuple)) and len(pt) == 2:
@@ -729,7 +730,7 @@ class DeviceManager:
                     elif action == "tap_element":
                         what = {"text": str(step.get("text", "")), "kind": step.get("kind"), "element_id": step.get("id"),
                                 "match": str(step.get("match", "auto"))}
-                        more = {"index": int(step.get("index", 0)), "scroll": step.get("scroll"),
+                        more = {"index": int(step["index"]) if "index" in step else None, "scroll": step.get("scroll"),
                                 "max_scrolls": int(step.get("max_scrolls", 8))}
                         try:
                             res = sess.tap_element(**what, **more)

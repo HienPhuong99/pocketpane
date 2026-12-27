@@ -214,7 +214,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "iphone_tap_element",
-        "description": "Find a UI element by text/kind/id (optionally scrolling) and tap it.",
+        "description": (
+            "Find a UI element by text/kind/id (optionally scrolling) and tap it. If several match, nothing is tapped and "
+            "they are listed: call again with the index of the right one."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -222,7 +225,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "kind": {"type": "string"},
                 "id": {"type": "string"},
                 "match": {"type": "string", "enum": ["auto", "exact", "contains"], "default": "auto"},
-                "index": {"type": "integer", "default": 0, "minimum": 0},
+                "index": {"type": "integer", "minimum": 0},
                 "scroll": {"type": "string", "enum": ["down", "up"]},
                 "max_scrolls": {"type": "integer", "default": 8, "minimum": 0, "maximum": 15},
                 "then": _then_prop(),
@@ -544,7 +547,7 @@ class IphoneMcpToolkit:
                     kind=args.get("kind"),
                     element_id=args.get("id"),
                     match=str(args.get("match", "auto")),
-                    index=_opt_int(args, "index", 0),
+                    index=None if args.get("index") is None else _opt_int(args, "index", 0),
                     scroll=args.get("scroll"),
                     max_scrolls=_opt_int(args, "max_scrolls", 8),
                 )

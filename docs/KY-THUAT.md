@@ -105,6 +105,7 @@ Các lệnh `tap`, `home` và `type` mặc định gửi tới `http://127.0.0.1
 - **Quyền:** AI chỉ có công cụ iPhone, không đọc tệp hay chạy lệnh trên PC. Nội dung màn hình iPhone được gửi cho Anthropic hoặc Google khi AI đang làm; Google có thể dùng nó để cải thiện sản phẩm, tắt bằng `/config` trong `agy` (Enable Telemetry). AI được dặn không gõ mật khẩu.
 - **Hỏi trước khi làm:** trước khi AI bấm nút như Gửi, Đăng, Gọi, Mua, Thanh toán, Xóa, Cho phép, bấm vào chỗ không có tên, bấm Enter cạnh nút Gửi hoặc mở link, PocketPane hiện hộp hỏi trên PC. Không trả lời trong 50 giây là không cho. Mỗi trang web chỉ hỏi một lần trong một cuộc trò chuyện. Cách này dựa vào chữ trên nút (tiếng Việt và tiếng Anh), nên không nhận ra thao tác vuốt để xóa, dòng bấm vào là gọi (như Gần đây trong app Điện thoại) hay nút tiếng khác: hãy nhìn khi AI làm.
 - **Nhanh hơn:** AI đọc màn hình bằng chữ (dưới 1 giây) và chỉ chụp ảnh khi cần. Khi cửa sổ đang hiện iPhone, ảnh lấy ngay từ hình trong cửa sổ, không đợi iPhone gửi ảnh gốc 8 MB. Ảnh đi thẳng giữa hai tiến trình của cùng tài khoản Windows, có khóa, không ghi ra đĩa.
+- **Nhiều nút trùng tên:** AI không bấm nút nào mà nhận danh sách các nút đó, rồi phải nói rõ bấm nút thứ mấy.
 - **Các bước đã lưu:** nhờ AI *nhớ cách làm này* thì nó lưu các bước vào `routines.json` sau khi bạn bấm OK. Chữ đã gõ không được lưu. Mỗi nút được tìm theo tên; bước bấm theo vị trí phải thấy đúng màn hình trước đó, nếu không thì dừng. Khi chạy lại, nút Gửi, Mua, Xóa... vẫn hỏi bạn.
 
 ## Điều khiển từ thiết bị khác: chi tiết
