@@ -437,6 +437,16 @@ class PhoneWindow(QWidget):
         self._place_chat()
         self.update()
 
+    def _keep_in_sight(self):
+        """The iPhone was turned: the buttons at the right and at the top stay on the screen."""
+        screen = self.screen()
+        if self.fullscreen or screen is None:
+            return
+        area = screen.availableGeometry()
+        x = min(max(self.x(), area.left()), area.right() + 1 - self.width())
+        y = max(area.top(), min(self.y(), area.bottom() + 1 - self.height()))
+        self.move(x, y)
+
     def _target(self) -> tuple:
         """Size of the phone screen in device pixels: what frames are scaled to."""
         r, dpr = self.phone_rect(), self.devicePixelRatioF()
@@ -560,6 +570,7 @@ class PhoneWindow(QWidget):
             if abs(aspect - self.aspect) > 0.01:
                 self.aspect = aspect
                 self._relayout()
+                self._keep_in_sight()
         if self.state != "mirroring":
             self.state = "mirroring"
             self._update_awake()
@@ -598,8 +609,7 @@ class PhoneWindow(QWidget):
             self.client = info.get("name")
         elif event == "format":
             if self.control_state == READY and self._other_phone():  # its picture replaces that of the controlled one
-                self._drop_tap()
-                self._cancel_gesture()
+                self._drop_input()
                 self._phone("")  # says why there is no control
             if self.state != "mirroring":
                 self.state = "connecting"
@@ -614,11 +624,11 @@ class PhoneWindow(QWidget):
             self.src_size = None
             if self.ctrl is not None:
                 self.ctrl.screen_aspect = None
-            self._drop_tap()  # the screen it was aimed at is gone
-            self._cancel_gesture()
+            self._drop_input()  # the screen it was aimed at is gone
             if abs(self.aspect - DEFAULT_ASPECT) > 0.01:
                 self.aspect = DEFAULT_ASPECT
                 self._relayout()
+                self._keep_in_sight()
         elif event == "device_denied":
             self._ask_device(info.get("id") or "", info.get("name") or "iPhone")
             return  # nothing about a running session changes
@@ -653,10 +663,7 @@ class PhoneWindow(QWidget):
             self.ai.stop()  # it has a connection of its own and would go on
         self._place_chat()
         if state != READY:
-            self._drop_tap()
-            self._cancel_gesture()
-            self._type_buf = ""
-            self._wheel_acc = 0.0
+            self._drop_input()
         if new_error:
             self._error_serial = serial
             self._show_control_error(self.control_message or "iPhone control failed.")
@@ -983,14 +990,14 @@ class PhoneWindow(QWidget):
         lines = self._stats_lines()
         p.setFont(font(8))
         lh = metrics(8).height()
-        w = max(text_width(8, False, t) for t in lines) + 16
+        w = max(text_width(8, False, line) for line in lines) + 16
         box = QRectF(rect.x() + 10, rect.bottom() - 14 - lh * len(lines) - 10, w, lh * len(lines) + 10)
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 170))
         p.drawRoundedRect(box, 8, 8)
         p.setPen(QColor(255, 255, 255, 230))
-        for i, t in enumerate(lines):
-            p.drawText(QRectF(box.x() + 8, box.y() + 5 + i * lh, w, lh), Qt.AlignLeft | Qt.AlignVCenter, t)
+        for i, line in enumerate(lines):
+            p.drawText(QRectF(box.x() + 8, box.y() + 5 + i * lh, w, lh), Qt.AlignLeft | Qt.AlignVCenter, line)
 
     def _toggle_stats(self):
         self.show_stats = not self.show_stats
@@ -1780,6 +1787,17 @@ class PhoneWindow(QWidget):
         self._tap_timer.stop()
         self._pending_tap = None
 
+    def _drop_input(self):
+        """Forget what was not sent yet: it was meant for the screen, or the connection, that is gone."""
+        self._drop_tap()
+        self._cancel_gesture()
+        self._type_timer.stop()
+        self._wheel_timer.stop()
+        self._type_buf, self._wheel_acc = "", 0.0
+        if self._preedit:
+            self._ime_forced, self._preedit = self._preedit, ""
+            QGuiApplication.inputMethod().reset()  # Windows may commit the word now: skipped
+
     def _on_long_press(self):
         g = self._g
         if g is None or g["moved"] or g["done"] or not self._control_ready():
@@ -2386,7 +2404,7 @@ class PhoneWindow(QWidget):
         name = name.strip()
         if name and self.rx:
             self.rx.rename(name)
-            self.info = dict(self.info, name=name)
+            self.info = dict(self.info, name=self.settings["name"])
             self.update()
 
     def _toggle_advertised(self):

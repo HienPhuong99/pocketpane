@@ -80,6 +80,12 @@ def local_ipv4_addresses():
     return sorted(a for a in addrs if not a.startswith(("127.", "169.254.")))
 
 
+def fit_name(name: str) -> str:
+    """As much of the name as can be announced: a longer one would hide this PC from Screen Mirroring.
+    An mDNS name has at most 63 bytes, and "AABBCCDDEEFF@" stands before this one."""
+    return name.encode()[:50].decode(errors="ignore").strip()
+
+
 class Advertiser:
     def __init__(self, settings, pk_hex: str, port: int):
         self.settings = settings
@@ -97,7 +103,7 @@ class Advertiser:
         from zeroconf import IPVersion, ServiceInfo, Zeroconf
 
         self.addresses = local_ipv4_addresses()
-        name = self.settings["name"]
+        name = fit_name(self.settings["name"])
         host = socket.gethostname().split(".")[0] + ".local."
         self.zc = Zeroconf(ip_version=IPVersion.V4Only)
         self.infos = [

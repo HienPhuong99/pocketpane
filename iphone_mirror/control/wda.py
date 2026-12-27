@@ -71,6 +71,7 @@ class WDA:
         self.timeout = timeout
         self.session_id = None
         self.size = None  # (width, height) in points
+        self.lost = False  # the connection broke during the last request
         self._conn = None
         self._lock = threading.Lock()
 
@@ -107,7 +108,9 @@ class WDA:
                 try:
                     conn.request(method, self._prefix + path, body=data, headers=headers)
                     resp = conn.getresponse()
-                    return resp.status, resp.read()
+                    answer = resp.status, resp.read()
+                    self.lost = False
+                    return answer
                 except (http.client.HTTPException, OSError) as e:
                     conn.close()
                     self._conn = None
@@ -116,6 +119,7 @@ class WDA:
                     stale = isinstance(e, (ConnectionError, http.client.BadStatusLine))
                     if attempt == 1 and method == "GET" and reused and stale and not isinstance(e, TimeoutError):
                         continue
+                    self.lost = not isinstance(e, TimeoutError)  # slow is not gone
                     raise WDAError(f"{method} {path} -> {describe_error(e)}") from None
 
     def _request(self, method, path, body=None, timeout=None):

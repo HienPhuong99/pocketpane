@@ -1,7 +1,9 @@
 """Persistent settings and identity (name, MAC, Ed25519 key) of the receiver."""
 import json
 import logging
+import math
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -70,6 +72,20 @@ def save_folder(settings, kind) -> Path:
     return Path(settings.get("folder") or Path.home() / kind / APP_NAME)
 
 
+def fits(key, value) -> bool:
+    """Whether a value from the file is of the kind the app expects there: people edit it by hand."""
+    if key not in DEFAULTS:
+        return True
+    default, number = DEFAULTS[key], isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if key in ("mac", "ed25519_seed"):
+        return isinstance(value, str) and re.fullmatch("|[0-9a-fA-F]{%d}" % (12 if key == "mac" else 64), value) is not None
+    if default is None:  # x and y
+        return value is None or number
+    if isinstance(default, (int, float)) and not isinstance(default, bool):
+        return number
+    return isinstance(value, type(default))
+
+
 class Settings:
     def __init__(self, path: Path = SETTINGS_FILE, default_name: str = ""):
         self.path = path
@@ -78,9 +94,13 @@ class Settings:
         APP_DIR.mkdir(parents=True, exist_ok=True)
         if path.exists():
             try:
-                self.data.update(json.loads(path.read_text(encoding="utf-8")))
-            except Exception as e:  # corrupt file: use defaults, but keep it, as it may hold the license and the identity
-                log.warning("settings.json unreadable (%s), using defaults", e)
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                bad = [k for k, v in loaded.items() if not fits(k, v)]
+                self.data.update({k: v for k, v in loaded.items() if k not in bad})
+                if bad:
+                    raise ValueError("wrong values for " + ", ".join(bad))
+            except Exception as e:  # use defaults, but keep the file, as it may hold the license and the identity
+                log.warning("settings.json is damaged (%s), using defaults for that", e)
                 try:
                     shutil.copy2(path, path.with_name(path.name + ".broken"))
                 except OSError as why:

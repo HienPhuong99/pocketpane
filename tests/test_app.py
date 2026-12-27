@@ -67,7 +67,7 @@ class PythonVersionTest(unittest.TestCase):
     def test_the_installer_wants_what_pyav_needs(self):
         """Remote control needs PyAV 19, and that needs Python 3.12."""
         root = Path(__file__).resolve().parent.parent
-        self.assertIn("av>=19", (root / "requirements.txt").read_text("utf-8").split())
+        self.assertRegex((root / "requirements.txt").read_text("utf-8"), r"(?m)^av>=19")
         probe = re.search(r'"PROBE=(.*)"', (root / "install.bat").read_text("utf-8")).group(1)
         for version, bad in (((3, 11, 9), True), ((3, 12, 0), False)):
             with mock.patch.object(sys, "version_info", version), self.assertRaises(SystemExit) as end:
@@ -92,7 +92,7 @@ class RecorderTest(unittest.TestCase):
                 record.av, "open", lambda path, mode, options: real(disk, mode, format="mp4", options=options)):
             rec = record.Recorder(Path(d), audio=False, stamp="full")
             for i in range(10):
-                rec._last_video = -1
+                rec._next_video = 0
                 rec.video(_frame(320, 640, i))
             rec.stop()
         self.assertTrue(rec.error)
@@ -101,7 +101,7 @@ class RecorderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = record.Recorder(Path(d), audio=True, stamp="test")
             for i in range(12):
-                rec._last_video = -1  # bypass the frame-rate cap: frames come faster than real time here
+                rec._next_video = 0  # bypass the frame-rate cap: frames come faster than real time here
                 rec.video(_frame(321, 641, i))  # odd sizes are cropped to even ones
                 rec.audio(np.zeros((1024, 2), dtype=np.int16))
                 time.sleep(0.01)
@@ -117,7 +117,7 @@ class RecorderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = record.Recorder(Path(d), audio=False, stamp="rot")
             for i, size in enumerate([(200, 400)] * 3 + [(400, 200)] * 3):
-                rec._last_video = -1
+                rec._next_video = 0
                 rec.video(_frame(*size, i))
             paths = rec.stop()
             self.assertEqual([p.name for p in paths], ["iPhone rot.mp4", "iPhone rot (2).mp4"])
@@ -130,7 +130,7 @@ class RecorderTest(unittest.TestCase):
             blocker.write_text("x")
             rec = record.Recorder(blocker, audio=True, stamp="dead")  # folder is a file: mkdir fails
             for i in range(record.QUEUE + 50):
-                rec._last_video = -1
+                rec._next_video = 0
                 rec.video(_frame(64, 64, i))
                 rec.audio(np.zeros((1024, 2), dtype=np.int16))
             t = time.monotonic()
@@ -142,11 +142,11 @@ class RecorderTest(unittest.TestCase):
     def test_audio_is_never_dropped(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(record, "QUEUE", 2):
             rec = record.Recorder(Path(d), audio=True, stamp="aud")
-            rec._last_video = -1
+            rec._next_video = 0
             rec.video(_frame(64, 64, 0))
             for _ in range(40):
                 rec.audio(np.full((1024, 2), 1000, dtype=np.int16))
-                rec._last_video = -1
+                rec._next_video = 0
                 rec.video(_frame(64, 64, 1))  # mostly dropped: the queue is tiny
             paths = rec.stop()
             with av.open(str(paths[0])) as f:
@@ -212,10 +212,10 @@ class RecorderTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(record.threading.Thread, "start"):
             rec = record.Recorder(Path(d), audio=True, stamp="rot")  # no thread: the encoder is busy
             t = rec.t0
-            for item in (("v", up, t), ("a", pcm, t + 0.6), ("v", up, t + 0.61), ("v", side, t + 0.62),
+            for item in (("v", (up, 0), t), ("a", pcm, t + 0.6), ("v", (up, 0), t + 0.61), ("v", (side, 0), t + 0.62),
                          ("end", None, t + 0.63)):
                 rec._q.put(item)
-            rec._shown = side  # the iPhone was turned meanwhile
+            rec._shown = side, 0  # the iPhone was turned meanwhile
             rec._run()
             self.assertEqual(len(rec.paths), 2)
 

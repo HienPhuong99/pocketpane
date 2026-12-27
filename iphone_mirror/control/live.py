@@ -6,7 +6,6 @@ pymobiledevice3's screen server keeps the stream alive and repairs it. The windo
 import asyncio
 import contextlib
 import io
-import json
 import logging
 import math
 import secrets

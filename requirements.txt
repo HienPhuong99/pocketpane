@@ -1,11 +1,13 @@
-zeroconf
-cryptography
-av>=19
-PySide6-Essentials
-numpy
-sounddevice
+# Tested with the versions named here. Not beyond the next big one, which may change what the app uses.
+zeroconf>=0.154,<1
+cryptography>=51,<52
+av>=19.1,<20
+PySide6-Essentials>=6.12,<7
+numpy>=2.5,<3
+sounddevice>=0.5.6,<0.6
+pillow>=13,<14
 pymobiledevice3>=11.83,<12
-segno
-wsproto
-winrt-Windows.UI.Notifications
-winrt-Windows.Data.Xml.Dom
+segno>=1.6.6,<2
+wsproto>=1.3,<2
+winrt-Windows.UI.Notifications==4!10.0.*
+winrt-Windows.Data.Xml.Dom==4!10.0.*

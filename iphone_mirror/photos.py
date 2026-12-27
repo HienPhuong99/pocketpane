@@ -6,7 +6,6 @@ import datetime
 import logging
 import os
 import posixpath
-import re
 import shutil
 import threading
 from typing import NamedTuple

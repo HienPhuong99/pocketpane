@@ -38,7 +38,9 @@ class SettingsDialog(QDialog):
         self.combo(form, "Language / Ngôn ngữ", lang.LANGUAGES, lambda: lang.current, self.set_language)
         self.check(form, "Start with Windows", autostart.enabled, win._toggle_autostart)
         self.folder = QLineEdit(readOnly=True)
-        self.shown.append(lambda: (self.folder.setText(s.get("folder") or t("Pictures, Videos and Downloads")),
+        words = t("Pictures, Videos and Downloads")
+        self.folder.setMinimumWidth(self.folder.fontMetrics().horizontalAdvance(words) + 20)  # all of it to be seen
+        self.shown.append(lambda: (self.folder.setText(s.get("folder") or words),
                                    self.folder.setToolTip(self.folder.text()), self.folder.setCursorPosition(0)))
         change, default = QPushButton(t("Change..."), autoDefault=False), QPushButton(t("Default"), autoDefault=False)
         change.clicked.connect(self.choose_folder)

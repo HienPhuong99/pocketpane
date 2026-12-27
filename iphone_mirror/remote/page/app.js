@@ -267,6 +267,8 @@ const fingers = new Fingers({
 });
 const direct = {at: null}; // the finger or mouse button on the iPhone's picture
 const spot = e => { const r = canvas.getBoundingClientRect(), f = (v, a, n) => Math.min(Math.max((v - a) / n, 0), 1); return [f(e.clientX, r.left, r.width), f(e.clientY, r.top, r.height)]; };
+// beside the picture is no tap. Close to it is one at its edge: iOS has gestures that start there
+const beside = e => { const r = canvas.getBoundingClientRect(), n = 24; return e.clientX < r.left - n || e.clientX > r.right + n || e.clientY < r.top - n || e.clientY > r.bottom + n; };
 const place = t => { const r = stage.getBoundingClientRect(); return [t.identifier, t.clientX - r.left, t.clientY - r.top]; };
 const on = (name, fn) => stage.addEventListener(name, e => { if (e.target.closest('#ask')) return; e.preventDefault(); if (what === 'pc') fn([...e.changedTouches], performance.now()); }, {passive: false});
 on('touchstart', (list, now) => list.forEach(t => fingers.start(...place(t), now)));
@@ -276,7 +278,7 @@ on('touchcancel', () => fingers.cancel());
 // a mouse on either picture, a finger on the iPhone's
 const BUTTON = {0: 0, 1: 2, 2: 1}; // the browser's number -> ours
 stage.addEventListener('pointerdown', e => {
-  if (!line?.on || (what === 'pc' && e.pointerType !== 'mouse')) return;
+  if (!line?.on || (what === 'pc' && e.pointerType !== 'mouse') || beside(e)) return;
   if (what === 'pc') { if (!(e.button in BUTTON)) return; resetText(); sender.push(['m', ...spot(e)], ['d', BUTTON[e.button]]); }
   else { if (direct.at !== null || e.button) return; direct.at = e.pointerId; const [x, y] = spot(e); fingers.h.cursor = {x: x * view.pc.w, y: y * view.pc.h}; sender.push(['pd', x, y]); } // the keyboard leaves this place in sight
   try { stage.setPointerCapture(e.pointerId); } catch {}
@@ -323,10 +325,11 @@ document.addEventListener('selectionchange', () => { // moving the caret here wo
   if (document.activeElement === text && !text.composing && text.selectionStart === text.selectionEnd && text.selectionEnd !== end) text.setSelectionRange(end, end);
 });
 const NAMED = {Escape: 'esc', Tab: 'tab', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Delete: 'delete', Insert: 'insert'};
+const WITH_MODS = {Enter: 'enter', Backspace: 'backspace'}; // alone they are text
 document.addEventListener('keydown', e => { // a real keyboard
   if (what !== 'pc' || !line?.on || text.composing || e.target.closest?.('#ask')) return;
   const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'win'].filter(Boolean);
-  const key = NAMED[e.key] || (/^F([1-9]|1[0-2])$/.test(e.key) ? e.key.toLowerCase() : (e.ctrlKey || e.altKey) && !e.getModifierState('AltGraph') && /^[!-~]$/.test(e.key) ? e.key.toLowerCase() : null);
+  const key = NAMED[e.key] || (mods.length && WITH_MODS[e.key]) || (/^F([1-9]|1[0-2])$/.test(e.key) ? e.key.toLowerCase() : (e.ctrlKey || e.altKey) && !e.getModifierState('AltGraph') && /^[!-~]$/.test(e.key) ? e.key.toLowerCase() : null);
   if (key) { e.preventDefault(); sender.push(['k', [...mods, key].join('+')]); resetText(); }
   else if (document.activeElement !== text && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter')) text.focus({preventScroll: true});
 });
