@@ -7,7 +7,8 @@ import math
 import time
 from typing import Any
 
-from ..control.backend import DeviceManager
+from ..control.backend import MAX_BATCH_STEPS, DeviceManager
+from . import routines
 
 
 def _req_float(args: dict[str, Any], key: str) -> float:
@@ -336,8 +337,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "iphone_batch",
         "description": (
-            "Run up to 20 sequential actions (tap, tap_element, swipe, long_press, type_text, "
-            "press_button, launch_app, terminate_app, open_url, wait_for, sleep) in a single MCP call."
+            f"Run up to {MAX_BATCH_STEPS} sequential actions (tap, tap_element, swipe, long_press, type_text, "
+            "press_button, launch_app, terminate_app, open_url, wait_for, sleep) in a single MCP call. Each step is "
+            "{\"action\": name, ...the parameters of that tool}. tap_element waits up to 3 s for its element."
         ),
         "inputSchema": {
             "type": "object",
@@ -345,12 +347,33 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "steps": {
                     "type": "array",
                     "minItems": 1,
-                    "maxItems": 20,
+                    "maxItems": MAX_BATCH_STEPS,
                     "items": {"type": "object"},
                 },
                 "then": _then_prop(),
             },
             "required": ["steps"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "iphone_routine",
+        "description": (
+            "Do again, in one call, steps that worked before. With a name alone it runs the saved routine and stops at the "
+            "first step whose screen looks different. With steps (as for iphone_batch) it only keeps them under that name, "
+            "nothing is done on the iPhone: when the user asks to remember what you just did. Start from a screen that can "
+            "always be reached (launch_app, or press_button home). A tap, long_press or swipe needs a wait_for right "
+            "before it; typed text is not kept. forget: true deletes it. Saved: "
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "steps": {"type": "array", "minItems": 1, "maxItems": MAX_BATCH_STEPS, "items": {"type": "object"}},
+                "forget": {"type": "boolean", "default": False},
+                "then": _then_prop(),
+            },
+            "required": ["name"],
             "additionalProperties": False,
         },
     },
@@ -391,13 +414,35 @@ _TOOL_PARAMS = {t["name"]: t["inputSchema"]["properties"] for t in TOOL_DEFINITI
 
 
 class IphoneMcpToolkit:
-    """Binds the 19 MCP tool definitions to a ``DeviceManager`` instance."""
+    """Binds the 20 MCP tool definitions to a ``DeviceManager`` instance."""
 
     def __init__(self, manager: DeviceManager | None = None):
         self.manager = manager or DeviceManager()
 
     def list_tools(self) -> list[dict[str, Any]]:
-        return TOOL_DEFINITIONS
+        saved = _json(sorted(routines.load())) if routines.load() else "none"
+        return [{**t, "description": t["description"] + saved} if t["name"] == "iphone_routine" else t for t in TOOL_DEFINITIONS]
+
+    def _routine(self, args: dict[str, Any]) -> dict[str, Any]:
+        name, steps = _req_str(args, "name").strip(), args.get("steps")
+        if args.get("forget"):
+            routines.forget(name)
+            return _text_result({"ok": True, "forgotten": name})
+        if steps is None:
+            saved = routines.load()
+            if name not in saved:
+                raise ValueError(f"there is no routine {name!r}. Saved: {_json(sorted(saved))}")
+            res = self.manager.batch(saved[name])
+        else:
+            steps, actions = DeviceManager.parse_batch(steps)
+            routines.check(name, steps, actions)
+            if hasattr(self.manager, "may_save"):  # Ask AI: the user is asked
+                self.manager.may_save(name, steps)
+            routines.save(name, steps)
+            return _text_result({"ok": True, "saved": name, "steps": len(steps)})
+        if not res.get("ok"):
+            return _text_result(res, is_error=True)
+        return self._follow_up(None, res, args.get("then"))
 
     def _follow_up(self, sess: Any, action_result: dict[str, Any], then_mode: str | None) -> dict[str, Any]:
         if not then_mode:
@@ -444,6 +489,9 @@ class IphoneMcpToolkit:
                     return _text_result(res, is_error=True)
                 then_mode = args.get("then")
                 return self._follow_up(None, res, then_mode)
+
+            if name == "iphone_routine":
+                return self._routine(args)
 
             sess = self.manager.get_session()
             then_mode = args.get("then")

@@ -321,6 +321,58 @@ class SharedStreamTest(unittest.TestCase):
         self.assertEqual(opened, ["own", "shared", "own"])
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows pipes")
+class PictureTest(unittest.TestCase):
+    """The AI's tools take the picture from the window: from the iPhone it is 8 MB."""
+
+    def setUp(self):
+        dir = tempfile.TemporaryDirectory()
+        self.addCleanup(dir.cleanup)
+        patch = mock.patch.object(native.config, "APP_DIR", Path(dir.name))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.d, _ = device()
+        self.addCleanup(self.d.session.close)
+        frame = av.VideoFrame.from_ndarray(np.full((2868, 1320, 3), 200, np.uint8), format="rgb24")
+        self.d.screen.decoder = mock.Mock(last_frame=frame, turn=0, q=mock.Mock(empty=lambda: True))
+        self.d.screen.live_shown = True
+        self.d._server._last_packet_t = time.monotonic()
+
+    def test_the_window_hands_it_over_and_the_iphone_is_not_asked(self):
+        p = native.Picture("A", self.d._grab)
+        ai = native.NativeSession(udid="A")
+        ai.connect, ai._runner = mock.Mock(), mock.Mock()
+        for _ in range(2):
+            png, about = ai.screenshot()
+            self.assertEqual((png[:4], about["width"], about["height"]), (b"\x89PNG", 440, 956))
+        self.assertGreaterEqual(ai.screenshot(region=(0, 0, 100, 100))[1]["width"], 300)
+        ai._runner.call.assert_not_called()
+        self.assertIsNone(native.picture_elsewhere("B"))  # another iPhone
+        key = native._live_file("A").with_suffix(".key")
+        pipe, right = json.loads(key.read_text())
+        key.write_text(json.dumps([pipe, "00" * 32]))
+        self.assertIsNone(native.picture_elsewhere("A"))  # a wrong key
+        key.write_text(json.dumps([pipe, right]))
+        self.assertTrue(native.picture_elsewhere("A"))  # which does not stop it
+        p.close()
+        self.assertFalse(key.exists())
+        self.assertIsNone(native.picture_elsewhere("A"))
+
+    def test_a_picture_that_may_be_old_is_not_given(self):
+        self.assertTrue(self.d._grab())
+        for change in (lambda: setattr(self.d.screen, "live_shown", False),  # AirPlay, or nothing
+                       lambda: setattr(self.d.screen.decoder, "turn", 90),
+                       lambda: setattr(self.d.screen.decoder, "last_frame", None),
+                       lambda: setattr(self.d.screen.decoder.q, "empty", lambda: False),
+                       lambda: setattr(self.d._server, "_last_packet_t", time.monotonic() - 3)):
+            self.setUp()
+            change()
+            self.assertIsNone(self.d._grab())
+        self.setUp()
+        self.d.screen.decoder.q.empty = mock.Mock(side_effect=[False, True])
+        self.assertTrue(self.d._grab())  # just being decoded
+
+
 class NativeControllerTest(unittest.TestCase):
     def controller(self, **kw):
         ctrl = control.Controller(**kw)

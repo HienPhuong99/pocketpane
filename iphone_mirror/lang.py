@@ -392,6 +392,8 @@ VI = {
     'The AI wants to tap "{}" on the iPhone.\n\nAllow it?': 'AI muốn bấm "{}" trên iPhone.\n\nCho phép không?',
     "The AI wants to tap a place on the iPhone that has no name, so PocketPane cannot tell what it does.\n\nAllow it?":
         "AI muốn bấm vào một chỗ không có tên trên iPhone, nên PocketPane không biết nó làm gì.\n\nCho phép không?",
+    "The AI wants to remember these steps, to do them again when you ask:\n\n{}\n{}\n\nSave them?":
+        "AI muốn nhớ các bước này, để lần sau bạn nhờ là làm lại nhanh:\n\n{}\n{}\n\nLưu lại không?",
     'The AI wants to press Enter on the iPhone next to "{}", which may send the text.\n\nAllow it?':
         'AI muốn bấm Enter trên iPhone, cạnh nút "{}", có thể sẽ gửi chữ đi.\n\nCho phép không?',
     "The AI wants to open this link on the iPhone:\n{}\n\nAllow it?": "AI muốn mở link này trên iPhone:\n{}\n\nCho phép không?",
@@ -409,6 +411,7 @@ VI = {
     "Looking for the app": "Đang tìm ứng dụng",
     "Tapping": "Đang chạm",
     "Holding": "Đang nhấn giữ",
+    "Doing saved steps": "Đang làm các bước đã lưu",
     "Done.": "Xong.",
     "Stopped.": "Đã dừng.",
     "The AI could not finish this.": "AI chưa làm xong được việc này.",

@@ -62,6 +62,7 @@ Gõ việc cần làm vào ô **Nhờ AI...** dưới cửa sổ, ví dụ: *m�
 
 - Dùng gói **Claude** hoặc **Gemini** bạn đang có. Lần đầu app chỉ cách cài và đăng nhập.
 - Đổi AI: chuột phải > **Chọn AI**. Việc hay làm thì lưu ở **Yêu cầu AI đã lưu**.
+- Muốn lần sau nhanh hơn: AI làm xong, gõ *nhớ cách làm này, đặt tên là đổi widget*. Lần sau gõ *đổi widget* là AI làm lại một mạch, thấy màn hình khác thì dừng.
 - Khi AI làm việc, nội dung màn hình iPhone được gửi cho Anthropic hoặc Google. AI vẫn có thể bấm nhầm, nên hãy để mắt tới nó.
 - Trước khi AI bấm Gửi, Mua, Xóa... hoặc mở link, PocketPane hỏi bạn trên PC. Không bấm **OK** thì AI không được làm.
 

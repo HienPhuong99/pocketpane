@@ -26,7 +26,7 @@ from .wda import WDA, WDAError
 
 log = logging.getLogger(__name__)
 
-MAX_BATCH_STEPS = 20
+MAX_BATCH_STEPS = 30
 ALL = 10_000  # elements: more than a screen has, to look for one
 _BATCH_ACTIONS = {  # action -> parameters it cannot do without
     "sleep": (),
@@ -677,8 +677,9 @@ class DeviceManager:
                 with contextlib.suppress(Exception):
                     sess.close()
 
-    def batch(self, steps: list[dict[str, Any]]) -> dict[str, Any]:
-        """Execute up to 20 sequential actions, stopping on the first error."""
+    @staticmethod
+    def parse_batch(steps: Any) -> tuple[list[dict[str, Any]], list[str]]:
+        """The steps and the action of each; ValueError if one cannot be carried out."""
         if not isinstance(steps, list) or not steps:
             raise ValueError("steps must be a non-empty list")
         if len(steps) > MAX_BATCH_STEPS:
@@ -709,7 +710,11 @@ class DeviceManager:
                 if key in step and str(step[key]).strip().lower() not in allowed:
                     raise ValueError(f"step {idx} {key} must be one of: {', '.join(allowed)}")
             parsed_actions.append(action)
+        return steps, parsed_actions
 
+    def batch(self, steps: list[dict[str, Any]]) -> dict[str, Any]:
+        """Execute up to MAX_BATCH_STEPS sequential actions, stopping on the first error."""
+        steps, parsed_actions = self.parse_batch(steps)
         results: list[dict[str, Any]] = []
         for idx, (step, action) in enumerate(zip(steps, parsed_actions)):
             try:
@@ -722,15 +727,17 @@ class DeviceManager:
                     if action == "tap":
                         res = sess.tap(float(step["x"]), float(step["y"]), count=int(step.get("count", 1)))
                     elif action == "tap_element":
-                        res = sess.tap_element(
-                            text=str(step.get("text", "")),
-                            kind=step.get("kind"),
-                            element_id=step.get("id"),
-                            match=str(step.get("match", "auto")),
-                            index=int(step.get("index", 0)),
-                            scroll=step.get("scroll"),
-                            max_scrolls=int(step.get("max_scrolls", 8)),
-                        )
+                        what = {"text": str(step.get("text", "")), "kind": step.get("kind"), "element_id": step.get("id"),
+                                "match": str(step.get("match", "auto"))}
+                        more = {"index": int(step.get("index", 0)), "scroll": step.get("scroll"),
+                                "max_scrolls": int(step.get("max_scrolls", 8))}
+                        try:
+                            res = sess.tap_element(**what, **more)
+                        except Exception as exc:
+                            if more["scroll"] or "Element not found" not in str(exc):
+                                raise
+                            sess.wait_for(**what, timeout=3.0)  # the step before is still opening its screen
+                            res = sess.tap_element(**what, **more)
                     elif action == "swipe":
                         res = sess.swipe(
                             float(step["x1"]),
