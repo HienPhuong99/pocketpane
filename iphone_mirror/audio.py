@@ -100,10 +100,12 @@ class Player:
 
 
 class _Proto(asyncio.DatagramProtocol):
-    def __init__(self, handler):
-        self.handler = handler
+    def __init__(self, handler, remote_ip):
+        self.handler, self.remote_ip = handler, remote_ip
 
     def datagram_received(self, data, addr):
+        if self.remote_ip not in (None, addr[0]):
+            return  # not from the iPhone
         try:
             self.handler(data)
         except Exception:
@@ -111,10 +113,11 @@ class _Proto(asyncio.DatagramProtocol):
 
 
 class AudioStream:
-    def __init__(self, aeskey: bytes, aesiv: bytes, ct: int, player: Player):
+    def __init__(self, aeskey: bytes, aesiv: bytes, ct: int, player: Player, remote_ip=None):
         self._cipher = Cipher(algorithms.AES(aeskey), modes.CBC(aesiv))  # every packet starts from the same IV
         self.ct = ct
         self.player = player
+        self.remote_ip = remote_ip
         self.data_port = self.control_port = 0
         self._transports = []
         self._last_seq = None
@@ -132,8 +135,8 @@ class AudioStream:
 
     async def start(self):
         loop = asyncio.get_running_loop()
-        t1, _ = await loop.create_datagram_endpoint(lambda: _Proto(self._data), local_addr=(net.BIND_HOST, 0))
-        t2, _ = await loop.create_datagram_endpoint(lambda: _Proto(self._control), local_addr=(net.BIND_HOST, 0))
+        t1, _ = await loop.create_datagram_endpoint(lambda: _Proto(self._data, self.remote_ip), local_addr=(net.BIND_HOST, 0))
+        t2, _ = await loop.create_datagram_endpoint(lambda: _Proto(self._control, self.remote_ip), local_addr=(net.BIND_HOST, 0))
         self._transports = [t1, t2]
         self.data_port = t1.get_extra_info("sockname")[1]
         self.control_port = t2.get_extra_info("sockname")[1]

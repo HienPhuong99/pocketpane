@@ -240,6 +240,86 @@ class HandoverStaleMirrorStoppedTest(unittest.TestCase):
         asyncio.run(run())
 
 
+class StrangerOnTheNetworkTest(unittest.TestCase):
+    """Anyone on the Wi-Fi can reach the ports. That must not disturb the iPhone that is shown."""
+
+    def setUp(self):
+        self.events = []
+        self.rx = airplay.Receiver(config.Settings(Path(tempfile.mkdtemp()) / "s.json"), lambda *a: None,
+                                   lambda e, info: self.events.append(e))
+        self.rx.player = mock.MagicMock()
+
+    def connection(self, ip="127.0.0.1"):
+        writer = mock.MagicMock()
+        writer.get_extra_info.return_value = (ip, 1000)
+        conn = airplay.Connection(self.rx, None, writer)
+        conn.aeskey, conn.aesiv = bytes(16), bytes(16)
+        return conn
+
+    def request(self, conn, method, plist=None, volume=None):
+        body = airplay._bplist(plist) if plist else f"volume: {volume}\r\n".encode()
+        req = airplay.Request(method, "*", "RTSP/1.0", {"content-type": "text/parameters"}, body)
+        return conn._dispatch(req)
+
+    def test_only_the_iphone_that_plays_sets_the_volume(self):
+        async def run():
+            sound = {"streams": [{"type": 96, "ct": 8}]}
+            iphone, stranger, next_one = self.connection(), self.connection(), self.connection()
+            await self.request(iphone, "SET_PARAMETER", volume=-10)  # before its sound: counts once that starts
+            self.assertEqual(self.rx.volume_db, 0)
+            await self.request(iphone, "SETUP", sound)
+            self.assertEqual(self.rx.volume_db, -10)
+            await self.request(stranger, "SET_PARAMETER", volume=-144)
+            await stranger.cleanup()
+            self.assertEqual(self.rx.volume_db, -10)
+            await self.request(iphone, "SET_PARAMETER", volume=-144)
+            self.assertEqual(self.rx.volume_db, -144)
+            await self.request(next_one, "SETUP", sound)  # takes over, with its own volume
+            self.assertEqual((self.rx.volume_db, iphone.audio), (0, None))
+            await self.request(next_one, "SET_PARAMETER", volume=-144)
+            await next_one.cleanup()
+            self.assertEqual(self.rx.volume_db, 0)  # the sound of a directly connected iPhone is not muted
+
+        asyncio.run(run())
+
+    def test_another_connection_does_not_stop_the_picture(self):
+        async def run():
+            iphone = self.connection()
+            await self.rx.claim_mirror(iphone)
+            iphone.mirror = video.MirrorStream(bytes(16), 1, mock.MagicMock(), iphone._mirror_event, "127.0.0.1")
+            port = await iphone.mirror.start()
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            await asyncio.sleep(0.05)
+            second, w2 = await asyncio.open_connection("127.0.0.1", port)
+            self.assertEqual(await asyncio.wait_for(second.read(1), 3), b"")  # hung up on
+            w2.close()
+            await asyncio.sleep(0.05)
+            iphone.mirror.decoder.reset.assert_called_once()
+            self.assertEqual(self.events, [])
+            await iphone.mirror.stop()
+            self.assertEqual(await asyncio.wait_for(reader.read(1), 3), b"")  # and nothing stays open
+            writer.close()
+
+            foreign = video.MirrorStream(bytes(16), 1, mock.MagicMock(), iphone._mirror_event, "192.0.2.7")
+            r, w = await asyncio.open_connection("127.0.0.1", await foreign.start())
+            self.assertEqual(await asyncio.wait_for(r.read(1), 3), b"")
+            foreign.decoder.reset.assert_not_called()
+            w.close()
+            await foreign.stop()
+
+        asyncio.run(run())
+
+    def test_sound_from_elsewhere_is_dropped(self):
+        got = []
+        proto = audio._Proto(got.append, "192.0.2.7")
+        proto.datagram_received(b"noise", ("192.0.2.8", 5))
+        proto.datagram_received(b"sound", ("192.0.2.7", 5))
+        self.assertEqual(got, [b"sound"])
+
+    def test_a_name_cannot_turn_the_text_around(self):
+        self.assertEqual(airplay.clean_name("\u202eenohPi\u202c  của  An"), "enohPi của An")
+
+
 class RecordAndUiRound2Test(unittest.TestCase):
     def test_recorder_resets_last_key_on_rotation(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(record.threading.Thread, "start"):
