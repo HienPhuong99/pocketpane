@@ -33,6 +33,9 @@ def clean_id(device_id) -> str:
     return str(device_id or "").strip().upper()[:64]
 
 
+ADDRESS_CHECK_S = 10  # how soon the iPhone finds this PC again after its address changed
+
+
 def clean_name(name) -> str:
     """One spelling for the name of an iPhone, over AirPlay and from its own connection."""
     return " ".join(unicodedata.normalize("NFC", str(name or "")).split())[:64]
@@ -619,6 +622,25 @@ class Receiver:
             self.emit("error", message="Could not announce this PC on the network (mDNS).")
             return
         self.emit("listening", name=self.settings["name"], addresses=self._addresses(), port=self.port)
+        self._watcher = self.loop.create_task(self._watch_addresses())
+
+    async def _watch_addresses(self):
+        while True:
+            await asyncio.sleep(ADDRESS_CHECK_S)
+            await self.loop.run_in_executor(self._mdns, self._follow_address)
+
+    def _follow_address(self):
+        """Announce again when this PC has got another address (mDNS thread only): the iPhone would not find it."""
+        now = discovery.local_ipv4_addresses()
+        if not self.advertised or not now or now == self.advertiser.addresses:
+            return
+        log.info("this PC's address changed")
+        try:
+            self._sync_advertisement(restart=True)
+            self.emit("listening", name=self.settings["name"], addresses=self._addresses(), port=self.port)
+        except Exception:
+            log.exception("re-announce failed")
+            self.advertiser.addresses = []  # the next check tries again
 
     def _addresses(self):
         return self.advertiser.addresses or discovery.local_ipv4_addresses()
