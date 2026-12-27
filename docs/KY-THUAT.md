@@ -266,6 +266,7 @@ File cấu hình `%LOCALAPPDATA%\PocketPane\settings.json` được tạo tự �
 | `folder` | trống | Một thư mục chung để lưu ảnh, video và tệp nhận được. Để trống: `PocketPane` trong Pictures, Videos và Downloads |
 | `keep_awake` | `true` | Giữ PC không tự ngủ trong khi đang phản chiếu |
 | `auto_connect` | `true` | Tự nối với iPhone đã dùng trước đó (iOS 27+) |
+| `camera_lets_go` | `true` | Mở Camera trên iPhone thì ngắt điều khiển (iOS 27+) |
 | `notifications` | `true` | Hiện thông báo iPhone trên PC (iOS 27+) |
 | `only_allowed` | `false` | Chỉ iPhone đã cho phép mới chiếu được lên PC. iPhone lần đầu phải nhập mã 4 số hiện trên PC (SRP-6a), sau đó app nhận ra máy bằng khóa của nó (`paired_keys`), không bằng mã thiết bị. Nhập sai 5 lần liền thì phải đợi 5 phút |
 | `language` | trống | `vi` hoặc `en`. Để trống: theo Windows |

@@ -27,6 +27,8 @@ from pymobiledevice3.remote.core_device.screen_stream import (
     ScreenStreamServer,
     _SubState,
 )
+from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+from pymobiledevice3.services.dvt.instruments.notifications import Notifications
 
 from ..video import avcc_to_annexb
 from . import axtree, usb
@@ -42,6 +44,7 @@ logging.getLogger("pymobiledevice3.remote.core_device.screen_stream").addFilter(
 TICK_S = 0.008  # one touch report, about what an iPhone screen sends itself
 GLIDE_EASE = 0.22  # part of the way left that the wheel's finger moves in one tick
 GLIDE_START = 0.012  # ... this much has iOS see a scroll; the list only follows what comes after it
+FIRST_NEWS_S = 1.5  # after this, what iOS tells about apps is new
 LISTEN_S = 60  # how often to ask whether the service that tells about notifications still answers
 GLIDE_MIN = 0.025  # of the height: less than this would be a tap, not a scroll
 
@@ -108,6 +111,7 @@ class NativeDevice(WDA):
         self._switched = -99.0  # when the app switcher may have been opened last
         self._sps = self._crop = None
         self.notices = None  # notices(app, text) gets each notification iOS shows, on another thread
+        self.camera_opened = None  # called when the Camera comes to the front, on another thread
 
     # ---- connection
     def open(self):
@@ -132,7 +136,7 @@ class NativeDevice(WDA):
         serve = asyncio.create_task(server.serve())
         ready = asyncio.create_task(server._stream_ready.wait())
         self._tasks = [serve, asyncio.create_task(self._video(video)), asyncio.create_task(self._audio(audio)),
-                       asyncio.create_task(self._listen())]
+                       asyncio.create_task(self._listen()), asyncio.create_task(self._watch_camera())]
         await asyncio.wait({serve, ready}, timeout=25, return_when=asyncio.FIRST_COMPLETED)
         ready.cancel()
         if serve.done():
@@ -196,6 +200,59 @@ class NativeDevice(WDA):
                 if tree is not None:
                     await tree.close()
             await asyncio.sleep(3)
+
+    async def _watch_camera(self):
+        """Camera stays black while the iPhone is controlled, so whoever opens it wants the iPhone back."""
+        told = None
+        while self._tasks:  # not "True": what ends the connection may hide that this task was cancelled
+            try:
+                async with DvtProvider(self.session._rsd) as dvt:
+                    news = Notifications(dvt)
+                    await news.connect()
+                    await news.service.set_application_state_notifications_enabled_(True)
+                    await self._camera_news(news.service.events)
+            except Exception as e:
+                if repr(e) != told:
+                    told = repr(e)
+                    log.info("not watching for the Camera: %r", e)
+            await asyncio.sleep(10)
+
+    async def _camera_news(self, events):
+        """iOS tells when an app begins to run and when it is suspended, some seconds after it was left. Whether
+        it is in front has to be asked meanwhile, or opening it again within these seconds would be missed."""
+        pid, front, since = None, False, time.monotonic()
+        while True:
+            began = False
+            try:
+                _, (app, *_) = await asyncio.wait_for(events.get(), None if pid is None else 1)
+                if not str(app.get("execName")).endswith("/Camera.app"):
+                    continue
+                began = app.get("state_description") == "Running"
+                pid = app["pid"] if began else None
+            except asyncio.TimeoutError:
+                pass
+            except (TypeError, ValueError, AttributeError):
+                continue  # news of another kind
+            now = pid is not None and await self._in_front(pid)
+            if now is None:  # no answer. iOS also starts the Camera on the lock screen, before anybody opens it
+                with contextlib.suppress(Exception):
+                    now = front or began and not await self.session._async_is_locked()
+            # iOS begins with how things are: a Camera that was open before is the user's own choice
+            if now and not front and time.monotonic() - since > FIRST_NEWS_S and self.camera_opened:
+                log.info("the Camera was opened on the iPhone")
+                self.camera_opened()
+            front = bool(now)
+
+    async def _in_front(self, pid):
+        """None: iOS does not say."""
+        try:
+            tree = await axtree.AXTree.open(self.session._rsd)
+            try:
+                return (await tree.frontmost_app(timeout=2.0))[0] == pid
+            finally:
+                await tree.close()
+        except Exception:
+            return None
 
     @property
     def touched(self):

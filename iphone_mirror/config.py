@@ -49,6 +49,7 @@ DEFAULTS = {
     "speaker": "",  # where the iPhone's sound is played; "" = the speaker of Windows
     "folder": "",  # where everything is saved; "" = Pictures, Videos and Downloads, see save_folder
     "notifications": True,  # show the iPhone's notifications on this PC (iOS 27+)
+    "camera_lets_go": True,  # stop the control when the Camera is opened on the iPhone (iOS 27+)
     "updates": True,  # look for a new version now and then
     "update_told": "",  # the last version that the user was told about
     "language": "",  # en or vi; "" = as Windows, see lang.use

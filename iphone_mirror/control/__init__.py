@@ -94,6 +94,7 @@ class Controller:
         self._scroll_carry = (0.0, 0.0)  # (notches not scrolled yet, time)
         self._size_checked = 0.0  # time of the last orientation-driven size refresh
         self._serial = 0  # number of announced state changes
+        self.used = -99.0  # when the last command was given
 
     @property
     def active(self):
@@ -354,6 +355,7 @@ class Controller:
 
     # ---- commands (callable from any thread; ignored unless READY)
     def _put(self, *cmd):
+        self.used = time.monotonic()
         run = self._run
         if run is not None and self.state == READY:
             run.q.put(cmd)

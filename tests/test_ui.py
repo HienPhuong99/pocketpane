@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -195,6 +196,26 @@ class PhoneNoticeTest(unittest.TestCase):
             self.assertIsNone(win.ctrl.wda.notices)
             win._toggle_notifications()
         self.assertIsNotNone(win.ctrl.wda.notices)
+
+
+class CameraOpenedTest(unittest.TestCase):
+    def test_the_control_ends_unless_it_was_opened_from_here(self):
+        win = make_window()
+        win.ctrl = mock.Mock(live=True, used=0.0)
+        win.ctrl.snapshot.return_value = (ui.READY, "", 1)
+        win.on_control(ui.READY, "")
+        opened = win.ctrl.wda.camera_opened
+        with mock.patch.object(win.settings, "save", create=True):
+            win._toggle_camera_lets_go()
+            opened()
+            win._toggle_camera_lets_go()
+        win.ctrl.used = time.monotonic()  # a click on this PC opened it
+        opened()
+        win.ctrl.stop.assert_not_called()
+        win.ctrl.used = 0.0
+        opened()
+        win.ctrl.stop.assert_called_once()
+        self.assertIn("Camera", win._bar_label())
 
 
 class OtherPhoneTest(unittest.TestCase):

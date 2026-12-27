@@ -174,6 +174,9 @@ VI = {
     "Control iPhone from Another Device...": "Điều khiển iPhone từ thiết bị khác...",
     "Control This PC from Another Device...": "Điều khiển PC này từ thiết bị khác...",
     "Connect to My iPhone by Itself": "Tự kết nối với iPhone của tôi",
+    "Stop Control When the iPhone's Camera Opens": "Mở Camera trên iPhone thì ngắt điều khiển",
+    "The Camera was opened on the iPhone, so control is off. Ctrl+U: on again":
+        "iPhone vừa mở Camera nên đã ngắt điều khiển. Ctrl+U: nối lại",
     "Show iPhone Notifications on This PC": "Hiện thông báo iPhone trên PC này",
     "Always on Top": "Luôn nổi trên cùng",
     "Sound": "Âm thanh",
