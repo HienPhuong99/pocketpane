@@ -28,6 +28,12 @@ def main() -> int:
             pass
     _configure_stderr_logging()
     manager = DeviceManager()
+    if os.environ.get("POCKETPANE_ASK"):  # started by ai.py: the user is asked before what cannot be undone
+        from .. import lang
+        from .consent import AskingManager
+
+        lang.use(os.environ["POCKETPANE_ASK"])
+        manager = AskingManager()
     toolkit = IphoneMcpToolkit(manager)
     server = McpStdioServer(tools_provider=toolkit.list_tools, tool_caller=toolkit.call_tool)
 
