@@ -252,6 +252,7 @@ def qr_image(text) -> QImage:
 
 class PhoneWindow(QWidget):
     phone_notice = Signal(str, str)  # (app, text) of a notification on the iPhone, from the connection's thread
+    camera_opened = Signal()  # on the iPhone, from the connection's thread
     notice = Signal(str, str)  # (title, text) from worker threads, shown as a notification
     clicked = Signal(object)  # what the click on a notification does, from a thread of Windows
     copied = Signal(str)  # text copied on the iPhone, from the control thread
@@ -357,6 +358,7 @@ class PhoneWindow(QWidget):
         self._answer.hide()
         self.notice.connect(self._show_message)
         self.phone_notice.connect(self._show_phone_notice)
+        self.camera_opened.connect(self._let_go_for_camera)
         self._qr_box = None  # the window with a QR code
         self.remote = RemoteControl(self, self._remote_phone, lambda: self.rx.decoder, default_address, qr_image,
                                     self.notice.emit, lambda url: self.ctrl.open_url(url))
@@ -1654,6 +1656,18 @@ class PhoneWindow(QWidget):
     def _listen_for_notices(self):
         if self._live_connection() and (iphone := self.ctrl.wda) is not None:
             iphone.notices = self.phone_notice.emit if self.settings.get("notifications", True) else None
+            iphone.camera_opened = self.camera_opened.emit
+
+    def _toggle_camera_lets_go(self):
+        self.settings["camera_lets_go"] = not self.settings.get("camera_lets_go", True)
+        self.settings.save()
+
+    def _let_go_for_camera(self):
+        """Not if it was opened from here: by the mouse, a remote device or the AI."""
+        if (self.settings.get("camera_lets_go", True) and self._live_connection() and not self.ai.busy
+                and time.monotonic() - self.ctrl.used > 3):
+            self.ctrl.stop()
+            self._hint("The Camera was opened on the iPhone, so control is off. Ctrl+U: on again")
 
     def _show_phone_notice(self, app, text):
         if self._tray and self.settings.get("notifications", True):

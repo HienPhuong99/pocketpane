@@ -156,8 +156,11 @@ Mở khóa iPhone cho sáng màn hình. Chưa được thì cắm cáp một l�
 **Báo "Tạm khóa điều khiển"**
 Bạn đang chiếu máy này nhưng lại điều khiển máy khác. App khóa để khỏi bấm nhầm. Chỉ dùng một iPhone là hết. Nếu có hai iPhone, nhớ đặt tên khác nhau để app phân biệt được.
 
+**Muốn lấy lại iPhone mà không cần ra PC** *(iOS 27)*
+Mở **Camera** trên iPhone. PC ngắt điều khiển trong vài giây và không tự nối lại. Muốn dùng tiếp thì nhấn `Ctrl + U` trên PC. Không thích thì tắt trong **Cài đặt**.
+
 **Camera trên iPhone đen thui**
-iOS khóa camera khi đang bị điều khiển. Nhấn `Ctrl + U` để tắt điều khiển rồi chụp, quét mã bình thường.
+iOS khóa camera khi đang bị điều khiển. Mở app Camera thì PC tự ngắt *(iOS 27)*. Với camera trong app khác (Zalo, ngân hàng), hoặc khi bạn mở Camera từ PC, hãy nhấn `Ctrl + U` để tắt điều khiển trước.
 
 **Netflix, Apple TV đen màn hình**
 Phim có bản quyền, iPhone chặn chiếu. Không sửa được.

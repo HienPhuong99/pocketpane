@@ -81,6 +81,8 @@ class SettingsDialog(QDialog):
         self.check(form, "Connect to My iPhone by Itself", lambda: bool(s.get("auto_connect", True)), win._toggle_auto_connect)
         self.check(form, "Show iPhone Notifications on This PC", lambda: bool(s.get("notifications", True)),
                    win._toggle_notifications)
+        self.check(form, "Stop Control When the iPhone's Camera Opens", lambda: bool(s.get("camera_lets_go", True)),
+                   win._toggle_camera_lets_go)
         self.check(form, "Visible in Screen Mirroring", lambda: bool(rx and rx.advertised), win._toggle_advertised)
         self.check(form, "Only Allowed iPhones Can Connect", lambda: bool(s.get("only_allowed")), win._toggle_only_allowed)
 

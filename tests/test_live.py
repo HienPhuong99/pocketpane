@@ -46,6 +46,55 @@ def device(turn=0):
     return d, sess._hid
 
 
+class CameraTest(unittest.TestCase):
+    CAMERA, OTHER = 7, 1
+
+    def opened(self, *steps, locked=False):
+        """steps: what iOS tells ("Running", "Suspended"), or the app in front from then on. How often it was opened."""
+        d, _ = device()
+        self.addCleanup(d.session.close)
+        d.camera_opened, front = mock.Mock(), [self.OTHER]
+
+        async def in_front(pid):
+            return None if front[0] is None else front[0] == pid
+
+        async def go():
+            events = asyncio.Queue()
+            task = asyncio.create_task(d._camera_news(events))
+            await asyncio.sleep(0.02)
+            for step in steps:
+                if isinstance(step, str):
+                    for name in ("Maps", "Camera"):
+                        events.put_nowait(("applicationStateNotification:", [
+                            {"execName": f"/x/{name}.app", "pid": self.CAMERA, "state_description": step}]))
+                    events.put_nowait(("memory", 5))
+                else:
+                    front[0] = step[0]
+                await asyncio.sleep(0.08)
+            self.assertFalse(task.done())
+            task.cancel()
+
+        wait_for = asyncio.wait_for
+        with mock.patch.object(d, "_in_front", in_front), mock.patch.object(live, "FIRST_NEWS_S", 0.05), \
+                mock.patch.object(d.session, "_async_is_locked", mock.AsyncMock(return_value=locked)), \
+                mock.patch.object(live.asyncio, "wait_for", lambda what, s: wait_for(what, s and 0.01)):
+            asyncio.run(go())
+        return d.camera_opened.call_count
+
+    def test_opened(self):
+        camera, other, silent = (self.CAMERA,), (self.OTHER,), (None,)
+        self.assertEqual(self.opened(other, "Running", camera, camera), 1)  # it comes to the front a moment later
+        self.assertEqual(self.opened(other, "Running", camera, other, camera), 2)  # iOS says nothing the second time
+        self.assertEqual(self.opened(other, "Running", "Suspended", other), 0)  # only got ready by iOS
+        self.assertEqual(self.opened(camera, "Running", other, camera), 1 + 1)
+        self.assertEqual(self.opened(silent, silent, "Running", silent), 1)
+        self.assertEqual(self.opened(silent, silent, "Running", silent, locked=True), 0)
+
+    def test_open_before_the_connection_was_made(self):
+        with mock.patch.object(live, "time", mock.Mock(monotonic=lambda: 0.0)):
+            self.assertEqual(self.opened((self.CAMERA,), "Running", (self.CAMERA,)), 0)
+
+
 class NoticeTest(unittest.TestCase):
     SAID = {"processName": "SpringBoard", "data": "ZALO, now, An, xin chao, ban"}
 
