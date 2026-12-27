@@ -5,7 +5,8 @@ fp-setup with a recorded FairPlay exchange (tests/fairplay_vectors.json), SETUP 
 mirror + audio streams - then streams an encrypted H.264 test pattern and an
 encrypted AAC tone, and tears the session down.
 
-Usage:  python tools/fake_iphone.py [host] [port] [seconds] [device ID]
+Usage:  python tools/fake_iphone.py [host] [port] [seconds] [device ID] [key] [pin]
+key: 64 hex digits, to be the same iPhone again; pin: ask for the code first, and read it from the keyboard
 """
 import hashlib
 import json
@@ -25,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 RAW = dict(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
 W, H = 590, 1280  # portrait, iPhone-like aspect
 
@@ -114,6 +116,45 @@ def test_frame(i):
     return img
 
 
+def pin_setup(c, ed_pub, user, server_pk):
+    """What iOS does when the receiver says pw=true, after https://github.com/FDH2/UxPlay/wiki/crypto"""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from iphone_mirror.pairing import SRP_N as N
+
+    def post(what):
+        _, r = c.request("POST", "/pair-setup-pin", plistlib.dumps(what, fmt=plistlib.FMT_BINARY),
+                         "application/x-apple-binary-plist")
+        return plistlib.loads(r)
+
+    sha1 = lambda *p: hashlib.sha1(b"".join(p)).digest()  # noqa: E731
+    num = lambda b: int.from_bytes(b, "big")  # noqa: E731
+    c.request("POST", "/pair-pin-start")
+    print("code?", flush=True)
+    pin = sys.stdin.readline().strip()
+    r = post({"method": "pin", "user": user})
+    B, salt = num(r["pk"]), r["salt"]
+    while True:  # no leading zeros, see PinSetup.check
+        a = num(np.random.bytes(32))
+        A = pow(2, a, N)
+        x = num(sha1(salt, sha1(f"{user}:{pin}".encode())))
+        k = num(sha1(N.to_bytes(256, "big"), bytes(255) + b"\x02"))
+        u = num(sha1(A.to_bytes(256, "big"), B.to_bytes(256, "big")))
+        s = pow(B - k * pow(2, x, N), a + u * x, N)
+        if min(A, s) >> 2040:
+            break
+    A, s = A.to_bytes(256, "big"), s.to_bytes(256, "big")
+    key = sha1(s, b"\0\0\0\0") + sha1(s, b"\0\0\0\1")
+    group = (num(sha1(N.to_bytes(256, "big"))) ^ num(sha1(b"\x02"))).to_bytes(20, "big")
+    m1 = sha1(group, sha1(user.encode()), salt, A, r["pk"], key)
+    assert post({"pk": A, "proof": m1})["proof"] == sha1(A, m1, key), "the server does not know the code"
+    aes = AESGCM(hashlib.sha512(b"Pair-Setup-AES-Key" + key).digest()[:16])
+    iv = num(hashlib.sha512(b"Pair-Setup-AES-IV" + key).digest()[:16])
+    e = aes.encrypt((iv + 1).to_bytes(16, "big"), ed_pub, None)
+    r = post({"epk": e[:32], "authTag": e[32:]})
+    assert aes.decrypt((iv + 2).to_bytes(16, "big"), r["epk"] + r["authTag"], None) == server_pk, "server key"
+    print("code OK")
+
+
 def main():
     host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 7000
@@ -127,10 +168,14 @@ def main():
     print("info:", info["name"], info["model"], hex(info["features"]), info["displays"][0]["width"], "x", info["displays"][0]["height"])
     server_pk = info["pk"]
 
-    ed = Ed25519PrivateKey.generate()
+    seed = sys.argv[5] if len(sys.argv) > 5 else ""
+    ed = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(seed)) if seed else Ed25519PrivateKey.generate()
     ed_pub = ed.public_key().public_bytes(**RAW)
-    _, pk = c.request("POST", "/pair-setup", ed_pub, "application/octet-stream")
-    assert pk == server_pk, "pair-setup pk mismatch"
+    if len(sys.argv) > 6:
+        pin_setup(c, ed_pub, device_id, server_pk)
+    elif not seed:
+        _, pk = c.request("POST", "/pair-setup", ed_pub, "application/octet-stream")
+        assert pk == server_pk, "pair-setup pk mismatch"
 
     x = X25519PrivateKey.generate()
     x_pub = x.public_key().public_bytes(**RAW)

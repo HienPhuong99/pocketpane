@@ -6,6 +6,7 @@ import logging
 import math
 import plistlib
 import re
+import secrets
 import struct
 import threading
 import time
@@ -14,7 +15,7 @@ import unicodedata
 from . import discovery, net
 from .audio import AudioStream, Player
 from .fairplay import FairPlay
-from .pairing import PairingSession, ServerIdentity
+from .pairing import PairingSession, PinSetup, ServerIdentity, WrongPin
 from .record import Recorder
 from .video import MirrorStream, VideoDecoder
 
@@ -34,6 +35,8 @@ def clean_id(device_id) -> str:
     return str(device_id or "").strip().upper()[:64]
 
 
+PIN_S = 120  # how long a code is good
+PIN_TRIES, PIN_PAUSE_S = 5, 300  # after so many wrong codes in a row, none for a while
 ADDRESS_CHECK_S = 10  # how soon the iPhone finds this PC again after its address changed
 
 
@@ -116,6 +119,7 @@ class Connection:
         peer = writer.get_extra_info("peername") or ("?", 0)
         self.remote_ip = peer[0]
         self.pairing = PairingSession(receiver.identity)
+        self.pin_setup = None
         self.fairplay = FairPlay()
         self.aeskey = None
         self.aesiv = None
@@ -199,6 +203,10 @@ class Connection:
                 self.on_info(req, resp)
             elif req.method == "POST" and path == "/pair-setup":
                 resp.set(self.pairing.pair_setup(req.body), "application/octet-stream")
+            elif req.method == "POST" and path == "/pair-pin-start":
+                self.rx.new_pin()
+            elif req.method == "POST" and path == "/pair-setup-pin":
+                self.on_pair_setup_pin(req, resp)
             elif req.method == "POST" and path == "/pair-verify":
                 resp.set(self.pairing.pair_verify(req.body), "application/octet-stream")
             elif req.method == "POST" and path == "/fp-setup":
@@ -226,6 +234,11 @@ class Connection:
         except DeviceDenied:
             resp = Response(403, "Forbidden")
             resp.close = True
+        except WrongPin:
+            self.pin_setup = None
+            log.warning("%s: wrong code", self.remote_ip)
+            self.rx.pin_answered(False)
+            resp = Response(470, "Client Authentication Failure")
         except Exception as e:
             log.exception("error handling %s %s", req.method, req.url)
             resp = Response(500, "Internal Server Error")
@@ -246,7 +259,7 @@ class Connection:
             if "txtAirPlay" in q:
                 res["txtAirPlay"] = discovery.txt_bytes(discovery.airplay_txt(rx.settings, rx.pk_hex))
             if "txtRAOP" in q:
-                res["txtRAOP"] = discovery.txt_bytes(discovery.raop_txt(rx.pk_hex))
+                res["txtRAOP"] = discovery.txt_bytes(discovery.raop_txt(rx.settings, rx.pk_hex))
         if not ct:
             s = rx.settings
             res.update(
@@ -297,6 +310,22 @@ class Connection:
                 )
         resp.set(_bplist(res), "application/x-apple-binary-plist")
 
+    def on_pair_setup_pin(self, req, resp):
+        plist = plistlib.loads(req.body)
+        if "method" in plist:
+            self.pin_setup = PinSetup(self.rx.identity, self.rx.take_pin(), str(plist["user"]))
+            res = self.pin_setup.hello()
+        elif self.pin_setup is None:
+            raise DeviceDenied
+        elif "proof" in plist:
+            res = self.pin_setup.check(plist["pk"], plist["proof"])
+        else:
+            key, res = self.pin_setup.finish(plist["epk"], plist["authTag"])
+            self.rx.pair_device(key.hex(), self.pin_setup.user)
+            self.pin_setup = None
+            self.rx.pin_answered(True)
+        resp.set(_bplist(res), "application/x-apple-binary-plist")
+
     def on_fp_setup(self, req, resp):
         if len(req.body) == 16:
             if req.body[4] != 0x03:
@@ -325,11 +354,14 @@ class Connection:
             self.sent_name = clean_name(plist.get("name")) or None
             self.client_name = self.sent_name or "iPhone"
             self.device_id = clean_id(plist.get("deviceID"))
-            if not rx.is_allowed(self.device_id):
+            key = self.pairing.client_key
+            if not rx.is_allowed(self.device_id, key):
                 log.warning("refused %s (%s, %s): not an allowed device",
                             self.client_name, self.device_id or "no ID", self.remote_ip)
                 rx.emit("device_denied", name=self.client_name, id=self.device_id)
                 raise DeviceDenied
+            if key in rx._keys():
+                rx.pair_device(key, self.device_id, self.client_name)
             log.info("SETUP from %s (%s, %s)", self.client_name, plist.get("model"), plist.get("osVersion"))
             rx.emit("connecting", name=self.client_name, ip=self.remote_ip, model=plist.get("model") or "",
                     os=plist.get("osVersion") or "")
@@ -452,6 +484,8 @@ class Receiver:
         self._mdns = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mdns")
         self._mirror_owner = None
         self._audio_owner = None  # the connection whose sound is played, and whose volume counts
+        self._pin = None  # the code on the screen, and until when it is good
+        self._pin_wrong, self._pin_pause = 0, 0.0
         self._live = False  # the iPhone sends its screen itself (control/live.py)
         self._live_shown = False  # ... and that is the picture in the window
         self._live_name = None
@@ -527,10 +561,50 @@ class Receiver:
         return rec.stop()
 
     # ---------------------------------------------------------------- allowed devices
-    # ponytail: the device ID is what the iPhone says it is, so this stops strangers and mistakes,
-    # not someone who copies an allowed ID; AirPlay PIN pairing (SRP) would be the real lock
-    def is_allowed(self, device_id: str) -> bool:
-        return not self.settings.get("only_allowed") or clean_id(device_id) in self._allowed()
+    # While only allowed iPhones can connect, a new one asks for a code that this PC shows. From then on its
+    # key counts, not its device ID, which anyone can copy. The ID alone still lets in what was allowed by ID.
+    def is_allowed(self, device_id: str, key: str = "") -> bool:
+        if not self.settings.get("only_allowed"):
+            return True
+        device_id, keys = clean_id(device_id), self._keys()
+        return key in keys or device_id in self._allowed() and device_id not in keys.values()
+
+    def _keys(self) -> dict:
+        d = self.settings.get("paired_keys")
+        return {str(k): clean_id(v) for k, v in d.items() if k} if isinstance(d, dict) else {}
+
+    def pair_device(self, key: str, device_id: str, name: str = ""):
+        """This key belongs to an iPhone that was given the code."""
+        device_id, keys = clean_id(device_id), self._keys()
+        if not device_id:
+            return
+        if keys.get(key, device_id) != device_id:  # it calls itself something else when it mirrors
+            self.forget_device(keys[key])
+        self.settings["paired_keys"] = {**{k: v for k, v in self._keys().items() if v != device_id}, key: device_id}
+        self.allow_device(device_id, name or self._allowed().get(device_id, "iPhone"))
+
+    def new_pin(self):
+        """An iPhone asks for the code: show a new one, good for one try."""
+        now = time.monotonic()
+        if not self.settings.get("only_allowed") or now < self._pin_pause:
+            raise DeviceDenied
+        self._pin = f"{secrets.randbelow(10000):04}", now + PIN_S
+        self.emit("pin", code=self._pin[0], seconds=PIN_S)
+
+    def take_pin(self) -> str:
+        pin, self._pin = self._pin, None
+        if pin is None or time.monotonic() > pin[1]:
+            raise DeviceDenied
+        return pin[0]
+
+    def cancel_pin(self):
+        self._pin = None
+
+    def pin_answered(self, right: bool):
+        self._pin_wrong = 0 if right else self._pin_wrong + 1
+        if self._pin_wrong >= PIN_TRIES:  # 4 digits: do not let anyone try them all
+            self._pin_wrong, self._pin_pause = 0, time.monotonic() + PIN_PAUSE_S
+        self.emit("pin", code="")
 
     def _allowed(self) -> dict:
         d = self.settings.get("allowed_devices")
@@ -545,6 +619,7 @@ class Receiver:
 
     def forget_device(self, device_id: str):
         self.settings["allowed_devices"] = {k: v for k, v in self._allowed().items() if k != clean_id(device_id)}
+        self.settings["paired_keys"] = {k: v for k, v in self._keys().items() if v != clean_id(device_id)}
         self.settings.save()
 
     def set_only_allowed(self, on: bool):
@@ -554,6 +629,7 @@ class Receiver:
             self.allow_device(conn.device_id, conn.client_name)
         self.settings["only_allowed"] = on
         self.settings.save()
+        self._reannounce()  # says whether a code is needed
 
     # ---------------------------------------------------------------- mirror ownership
     @property
@@ -685,13 +761,16 @@ class Receiver:
         name = discovery.fit_name(name)
         self.settings["name"] = name
         self.settings.save()
+        self._reannounce()
+
+    def _reannounce(self):
         if not self.loop or not self.advertiser:
             return
 
         def reannounce():
             try:
                 self._sync_advertisement(restart=True)
-                self.emit("listening", name=name, addresses=self._addresses(), port=self.port)
+                self.emit("listening", name=self.settings["name"], addresses=self._addresses(), port=self.port)
             except Exception:
                 log.exception("re-announce failed")
 

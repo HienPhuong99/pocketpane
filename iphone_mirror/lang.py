@@ -363,6 +363,7 @@ VI = {
     "Device ID: {}": "Mã thiết bị: {}",
     "If you allow it, choose this PC again in Screen Mirroring on the iPhone.":
         "Nếu cho phép, hãy chọn lại PC này trong Phản chiếu màn hình trên iPhone.",
+    "Type this code on the iPhone:": "Nhập mã này trên iPhone:",
     "Allow": "Cho phép",
     "Don't Allow": "Không cho phép",
     "Cancel": "Hủy",

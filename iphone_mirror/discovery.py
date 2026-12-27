@@ -21,11 +21,12 @@ def airplay_txt(settings, pk_hex: str) -> dict:
         "pi": PI,
         "srcvers": SRCVERS,
         "vv": "2",
-        "pw": "false",
+        "pw": "true" if settings.get("only_allowed") else "false",  # true: the iPhone asks for a code
     }
 
 
-def raop_txt(pk_hex: str) -> dict:
+def raop_txt(settings, pk_hex: str) -> dict:
+    pin = settings.get("only_allowed")
     return {
         "ch": "2",
         "cn": "0,1,2,3",
@@ -36,8 +37,8 @@ def raop_txt(pk_hex: str) -> dict:
         "am": MODEL,
         "md": "0,1,2",
         "rhd": "5.6.0.0",
-        "pw": "false",
-        "sf": "0x4",
+        "pw": "true" if pin else "false",
+        "sf": "0x8c" if pin else "0x4",
         "sr": "44100",
         "ss": "16",
         "sv": "false",
@@ -119,7 +120,7 @@ class Advertiser:
                 "_raop._tcp.local.",
                 f"{self.settings.raop_prefix}@{name}._raop._tcp.local.",
                 port=self.port,
-                properties=raop_txt(self.pk_hex),
+                properties=raop_txt(self.settings, self.pk_hex),
                 server=host,
                 parsed_addresses=self.addresses or None,
             ),

@@ -117,7 +117,7 @@ Dùng điện thoại hay máy tính khác để điều khiển **iPhone** *(iO
 | Xem toàn màn hình | `F11` |
 | Hình nét hơn hoặc nhẹ hơn khi chiếu | Cài đặt > Chất lượng hình, áp dụng từ lần chiếu sau |
 | App tự chạy khi mở máy | Cài đặt > Mở cùng Windows |
-| Chặn iPhone lạ chiếu lên PC | Cài đặt > Chỉ iPhone được phép mới kết nối được |
+| Chặn iPhone lạ chiếu lên PC | Cài đặt > Chỉ iPhone được phép mới kết nối được. iPhone nào chiếu lần đầu phải nhập mã 4 số hiện trên PC |
 | Đổi tên PC hiện trên iPhone | Cài đặt > Tên PC |
 | Đổi tiếng Việt, tiếng Anh | Cài đặt > Language / Ngôn ngữ |
 
