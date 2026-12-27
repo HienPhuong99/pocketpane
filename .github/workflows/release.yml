@@ -1,0 +1,36 @@
+name: release
+
+# A tag such as v1.1.0 builds the app and publishes it. The text of the tag is what users read in the
+# app's own "PocketPane 1.1.0 is out" window:  git tag -a v1.1.0 -m "..."  then  git push origin v1.1.0
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: The tag is the version of the app
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$TAG" = "v$(python -c 'import iphone_mirror; print(iphone_mirror.__version__)')"
+      - name: Build the app
+        shell: cmd
+        run: build.bat
+      - name: Pack and publish it
+        run: |
+          (cd dist && 7z a -mx=7 ../PocketPane.zip PocketPane)
+          gh release create "$TAG" PocketPane.zip --verify-tag --title "PocketPane ${TAG#v}" --notes-from-tag

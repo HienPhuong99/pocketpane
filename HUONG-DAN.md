@@ -122,6 +122,15 @@ Dùng điện thoại hay máy tính khác để điều khiển **iPhone** *(iO
 | Đổi tên PC hiện trên iPhone | Cài đặt > Tên PC |
 | Đổi tiếng Việt, tiếng Anh | Cài đặt > Language / Ngôn ngữ |
 
+## Cập nhật bản mới
+
+Có bản mới, Windows hiện thông báo **Đã có PocketPane ...**. Bấm vào đó, xem có gì mới rồi bấm **Cập nhật ngay**. App tự tải, đóng lại và mở lên bản mới. Cài đặt và mã bản quyền vẫn giữ nguyên.
+
+- **Lỡ tắt thông báo:** chuột phải, dòng đầu tiên là **Cập nhật lên ...**
+- **Muốn tự kiểm tra:** chuột phải > **Kiểm tra bản mới...**
+- **Không muốn được báo:** `Ctrl + ,` rồi bỏ tích **Báo cho tôi khi có bản mới**.
+- **Đang cài từ mã nguồn (`install.bat`):** app chỉ mở trang tải. Tải **PocketPane.zip** về, giải nén và mở `PocketPane.exe`, từ đó về sau app tự cập nhật.
+
 ## Phím tắt nên nhớ
 
 | Phím | Để làm gì |

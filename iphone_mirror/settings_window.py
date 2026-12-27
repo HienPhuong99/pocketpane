@@ -9,12 +9,13 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QPushButton,
     QVBoxLayout,
 )
 
-from . import autostart, lang
+from . import __version__, autostart, lang
 from .lang import t
 
 
@@ -37,6 +38,13 @@ class SettingsDialog(QDialog):
         form.addRow(t("PC Name"), self.name)
         self.combo(form, "Language / Ngôn ngữ", lang.LANGUAGES, lambda: lang.current, self.set_language)
         self.check(form, "Start with Windows", autostart.enabled, win._toggle_autostart)
+        self.check(form, "Tell Me About New Versions", lambda: bool(s.get("updates", True)), win.updates.toggle)
+        look = QPushButton(t("Check for Updates..."), autoDefault=False)
+        look.clicked.connect(lambda: win.updates.look(asked=True))
+        row = QHBoxLayout()
+        row.addWidget(QLabel(__version__), 1)
+        row.addWidget(look)
+        form.addRow(t("Version"), row)
         self.folder = QLineEdit(readOnly=True)
         words = t("Pictures, Videos and Downloads")
         self.folder.setMinimumWidth(self.folder.fontMetrics().horizontalAdvance(words) + 20)  # all of it to be seen
