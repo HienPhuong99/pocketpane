@@ -14,6 +14,8 @@ from iphone_mirror.control.native import ElementList  # noqa: E402
 from iphone_mirror.mcp_server import consent  # noqa: E402
 from iphone_mirror.mcp_server.tools import IphoneMcpToolkit  # noqa: E402
 
+REAL_ASK = consent.ask
+
 
 def element(label, x=10, y=10, w=100, h=40, kind="Button", **more):
     return {"type": kind, "label": label, "frame": {"x": x, "y": y, "width": w, "height": h},
@@ -96,6 +98,17 @@ class ConsentTest(unittest.TestCase):
             self.assertTrue(self.call("open_url", url=url))
         self.assertEqual([q.split("\n")[1] for q in self.questions],
                          ["https://a.test/x", "https://a.test/x", "https://b.test", "tel:123", "tel:123"])
+
+    @unittest.skipUnless(sys.platform == "win32", "a window of Windows")
+    def test_typing_is_no_consent(self):
+        """In a Yes/No window the letter Y alone means Yes: the user may be typing when it opens."""
+        with mock.patch.object(consent.ctypes, "windll") as dll:
+            box = dll.user32.MessageBoxTimeoutW
+            for answer, allowed in ((1, True), (2, False), (32000, False), (0, False)):  # OK, Cancel, no answer, no window
+                box.return_value = answer
+                self.assertIs(REAL_ASK("?"), allowed)
+        flags = box.call_args.args[3]
+        self.assertEqual((flags & 0xF, flags & 0xF00), (1, 0x100))  # OK/Cancel, and Cancel is the default
 
     def test_the_assistant_turns_it_on(self):
         from iphone_mirror import ai

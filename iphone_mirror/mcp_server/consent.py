@@ -27,11 +27,12 @@ ENTER = re.compile(rf"\b(?:{SEND})\b", re.I)
 
 
 def ask(question):
-    """True only if the user clicks Yes. No is the default, and what silence means."""
+    """True only if the user clicks OK. Cancel is the default, and what silence means."""
     if sys.platform != "win32":
         return False
-    flags = 0x4 | 0x30 | 0x100 | 0x40000 | 0x10000  # yes/no, warning, "No" first, on top, in front
-    return ctypes.windll.user32.MessageBoxTimeoutW(None, question, "PocketPane", flags, 0, ANSWER_S * 1000) == 6
+    # OK/Cancel, not Yes/No: there the letter Y alone means Yes, and the user may be typing when the window opens
+    flags = 0x1 | 0x30 | 0x100 | 0x40000  # warning, Cancel first, on top
+    return ctypes.windll.user32.MessageBoxTimeoutW(None, question, "PocketPane", flags, 0, ANSWER_S * 1000) == 1
 
 
 def name_of(element):
