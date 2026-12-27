@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import json
 import logging
 import os
 import threading
@@ -13,9 +12,10 @@ from typing import Any
 
 from . import setup, usb
 from .native import (
-    NativeError,
+    ElementList,
     NativeSession,
     _require_finite,
+    _unread,
     dedupe_elements,
     element_contains,
     match_element,
@@ -27,6 +27,7 @@ from .wda import WDA, WDAError
 log = logging.getLogger(__name__)
 
 MAX_BATCH_STEPS = 20
+ALL = 10_000  # elements: more than a screen has, to look for one
 _BATCH_ACTIONS = {  # action -> parameters it cannot do without
     "sleep": (),
     "tap": ("x", "y"),
@@ -48,20 +49,17 @@ _BATCH_CHOICES = {
 }
 
 
-def parse_wda_source_xml(xml_text: str, filter_text: str = "", limit: int = 150) -> list[dict[str, Any]]:
+def parse_wda_source_xml(xml_text: str, filter_text: str = "", limit: int = 150) -> ElementList:
     """Parse WDA ``/source`` XML into normalized element dictionaries."""
-    if not xml_text:
-        return []
+    elements = ElementList()
     try:
         root = ET.fromstring(xml_text)
-    except ET.ParseError:
-        return []
+    except ET.ParseError:  # also when it is empty
+        elements.truncated = "unreadable"  # not the same as a screen without elements
+        return elements
 
     fq = (filter_text or "").strip().lower()
-    elements: list[dict[str, Any]] = []
     for node in root.iter():
-        if len(elements) >= limit:
-            break
         if node.tag in ("XCUIElementTypeApplication", "XCUIElementTypeWindow"):
             continue
         attrib = node.attrib
@@ -95,6 +93,9 @@ def parse_wda_source_xml(xml_text: str, filter_text: str = "", limit: int = 150)
             hay = " ".join(str(entry.get(k) or "") for k in ("type", "label", "name", "id", "value")).lower()
             if fq not in hay:
                 continue
+        if len(elements) >= limit:
+            elements.truncated = "limit"
+            break
         elements.append(entry)
     return elements
 
@@ -117,6 +118,9 @@ class WdaBackendSession:
             if udid and self.udid and udid != self.udid:
                 self.close()
                 self.udid = udid
+            if self._wda is not None and self._gone():
+                log.info("WebDriverAgent does not answer any more: connecting again")
+                self.close()
             if self._wda is not None:
                 return {
                     "udid": self.udid,
@@ -193,6 +197,15 @@ class WdaBackendSession:
                 "model": self._product_type,
                 "ios_version": self._ios_version,
             }
+
+    def _gone(self) -> bool:
+        """Whether WebDriverAgent, or the way to it, has ended. Costs nothing while all is well."""
+        if self._usb is not None:
+            try:
+                self._usb.check()
+            except usb.UsbError:
+                return True
+        return self._wda.lost and not usb.wda_ready(self._wda.base)
 
     def close(self):
         with self._lock:
@@ -342,7 +355,7 @@ class WdaBackendSession:
             self._wda._session("POST", "/url", {"url": target_url})
             return {"ok": True, "url": target_url}
 
-    def list_elements(self, filter_text: str = "", limit: int = 150, timeout: float = 8.0) -> list[dict[str, Any]]:
+    def list_elements(self, filter_text: str = "", limit: int = 150, timeout: float = 8.0) -> ElementList:
         with self._lock:
             self.connect()
             xml_text = self._wda._request("GET", "/source", timeout=max(5.0, float(timeout))).get("value") or ""
@@ -369,7 +382,7 @@ class WdaBackendSession:
             scrolls_done = 0
             max_scrolls = max(0, min(15, int(max_scrolls)))
             while True:
-                elements = self.list_elements(limit=200)
+                elements = self.list_elements(limit=ALL)
                 hit = match_element(elements, text=text, kind=kind, element_id=element_id, match=match, index=index)
                 if hit is not None:
                     pt = hit.get("point")
@@ -379,7 +392,7 @@ class WdaBackendSession:
                 if not direction or scrolls_done >= max_scrolls:
                     if hit is not None:
                         raise WDAError(f"Element matched {hit.get('label')!r} but has no coordinates")
-                    raise WDAError(f"Element not found (text={text!r}, kind={kind!r}, id={element_id!r})")
+                    raise WDAError(f"Element not found (text={text!r}, kind={kind!r}, id={element_id!r}){_unread(elements)}")
                 if direction == "down":
                     self.swipe(pw * 0.5, ph * 0.72, pw * 0.5, ph * 0.35, duration=0.35)
                 else:
@@ -401,14 +414,14 @@ class WdaBackendSession:
             raise ValueError(f"state must be 'appeared' or 'disappeared', got {state!r}")
         deadline = time.monotonic() + max(0.5, min(30.0, float(timeout)))
         while True:
-            elements = self.list_elements(limit=200)
+            elements = self.list_elements(limit=ALL)
             hit = match_element(elements, text=text, kind=kind, element_id=element_id, match=match, index=0)
             if mode == "appeared" and hit is not None:
                 return {"ok": True, "state": "appeared", "element": hit}
-            if mode == "disappeared" and hit is None:
+            if mode == "disappeared" and hit is None and not elements.truncated:
                 return {"ok": True, "state": "disappeared"}
             if time.monotonic() >= deadline:
-                raise WDAError(f"Timed out waiting for element to be {mode} (text={text!r})")
+                raise WDAError(f"Timed out waiting for element to be {mode} (text={text!r}){_unread(elements)}")
             time.sleep(0.4)
 
     def scroll_collect(

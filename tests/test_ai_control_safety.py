@@ -23,7 +23,7 @@ SCREEN = (
 class ToolTest(unittest.TestCase):
     def setUp(self):
         self.sess = backend.WdaBackendSession(udid="A")
-        self.wda = self.sess._wda = mock.Mock()
+        self.wda = self.sess._wda = mock.Mock(lost=False)
         self.wda.window_size.return_value = (390, 844)
         self.wda._request.side_effect = self.request
         manager = backend.DeviceManager()
@@ -105,7 +105,7 @@ class ScrollCollectTest(unittest.TestCase):
             offset[0] = max(0, min(end, offset[0] + y1 - y2))
 
         wda = backend.WdaBackendSession(udid="A")
-        wda._wda = mock.Mock()
+        wda._wda = mock.Mock(lost=False)
         wda._wda.window_size.return_value = (390, 844)
         nat = native.NativeSession(udid="A", hid_idle_secs=0)
         nat._rsd, nat.point_size = object(), (390, 844)

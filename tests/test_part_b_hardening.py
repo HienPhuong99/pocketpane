@@ -300,7 +300,7 @@ class UsbAndWdaHardeningTest(unittest.TestCase):
 
     def test_wda_backend_validation_and_clamping(self):
         sess = backend.WdaBackendSession()
-        sess._wda = mock.MagicMock()
+        sess._wda = mock.MagicMock(lost=False)
         sess._wda.window_size.return_value = (390.0, 844.0)
         sess.udid = None
 
@@ -329,7 +329,7 @@ class UsbAndWdaHardeningTest(unittest.TestCase):
 
     def test_wda_tap_element_scrolls_past_zero_size_match(self):
         sess = backend.WdaBackendSession()
-        sess._wda = mock.MagicMock()
+        sess._wda = mock.MagicMock(lost=False)
         sess._wda.window_size.return_value = (390.0, 844.0)
         sess.connect = mock.MagicMock(return_value={"udid": "U1"})
         sess.swipe = mock.MagicMock()

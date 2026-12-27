@@ -56,7 +56,7 @@ Nếu muốn thao tác thủ công bằng dòng lệnh, hãy mở Terminal (Comm
    control.bat get-wda
    ```
 
-   Lệnh sẽ tải bản WebDriverAgent dựng sẵn của Appium và lưu thành `WebDriverAgentRunner.ipa` trong thư mục `Downloads` của bạn.
+   Lệnh sẽ tải bản WebDriverAgent dựng sẵn của Appium (một phiên bản cố định, có đối chiếu mã SHA-256) và lưu thành `WebDriverAgentRunner.ipa` trong thư mục `Downloads` của bạn.
 4. **Cài đặt lên iPhone.** Mở [Sideloadly](https://sideloadly.io), chọn iPhone của bạn và file `WebDriverAgentRunner.ipa`, nhập Apple ID rồi nhấn Start. Sideloadly sẽ ký ứng dụng bằng Apple ID của bạn và cài vào máy. Với Apple ID **miễn phí**, chữ ký có hiệu lực trong **7 ngày**: hết hạn này bạn chỉ cần cài đè lại qua Sideloadly (tài khoản Apple Developer trả phí có hạn 1 năm).
 5. **Tin cậy hồ sơ nhà phát triển.** Trên iPhone, vào *Settings > General > **VPN & Device Management*** (Cài đặt > Cài đặt chung > Quản lý VPN & thiết bị), chạm vào Apple ID của bạn dưới mục "Developer App" rồi chọn **Trust** (Tin cậy).
 6. **Kiểm tra tổng thể.** Chạy lệnh:
@@ -223,7 +223,7 @@ Tổ hợp `Ctrl` + con lăn chuột phóng to/thu nhỏ theo tỷ lệ quãng l
 | `Mở cùng Windows` | Khởi động ẩn dưới khay hệ thống khi đăng nhập Windows; tự hiện cửa sổ khi iPhone kết nối |
 | `Lưu ảnh màn hình` / `Chép ảnh màn hình` | Lưu ảnh vào `Pictures\PocketPane` / sao chép vào clipboard |
 | `Quay màn hình` | Quay video kèm âm thanh vào `Videos\PocketPane` (định dạng MP4) |
-| `Đổi tên PC...` | Đổi tên máy tính hiển thị trong mục Phản chiếu màn hình trên iPhone |
+| `Đổi tên PC...` | Đổi tên máy tính hiển thị trong mục Phản chiếu màn hình trên iPhone. Tên quá dài (hơn khoảng 40 chữ có dấu) được cắt bớt, vì iPhone sẽ không thấy máy |
 | `Hiện trong Phản chiếu màn hình` | Bỏ chọn để ẩn PC khỏi các thiết bị iPhone (phiên đang kết nối vẫn tiếp tục chạy) |
 | `iPhone được phép` | Bật `Chỉ iPhone được phép mới kết nối được` để chỉ iPhone bạn đã duyệt mới chiếu được (mặc định tắt). iPhone lạ bị từ chối, PC hỏi bạn có cho phép không; cho phép xong thì chọn lại PC trên iPhone. Đây là lớp chặn người lạ và bấm nhầm trong cùng mạng, không thay được mật khẩu |
 | `Mở thư mục ảnh và video` | Mở thư mục chứa ảnh chụp hoặc video vừa quay |

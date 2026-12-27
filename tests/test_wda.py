@@ -5,6 +5,7 @@ calls are replaced by fakes. Run:  python tests/test_wda.py
 """
 import contextlib
 import importlib.util
+import hashlib
 import io
 import json
 import os
@@ -663,7 +664,8 @@ class UsbTests(unittest.TestCase):
             seen.append(getattr(req, "full_url", req))
             return FakeResponse(data)
 
-        with mock.patch("urllib.request.urlopen", fake_urlopen):
+        with mock.patch("urllib.request.urlopen", fake_urlopen), \
+                mock.patch.object(usb, "WDA_SHA256", hashlib.sha256(data).hexdigest()):
             path = usb.download_wda_ipa(dest, progress=lambda m: None)
         self.assertEqual(seen, [usb.WDA_RELEASE_URL])
         return path
@@ -703,6 +705,13 @@ class UsbTests(unittest.TestCase):
             dest = Path(tmp) / "WDA.ipa"
             with self.assertRaises(usb.UsbError):
                 self.download(data, dest)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_a_download_that_was_changed_is_not_used(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch("urllib.request.urlopen", lambda *a, **k: FakeResponse(_zip_bytes([(self.APP + "x", b"", None)]))):
+            with self.assertRaisesRegex(usb.UsbError, "not the file"):
+                usb.download_wda_ipa(Path(tmp) / "WDA.ipa", progress=lambda m: None)
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_children_never_use_pythonw(self):

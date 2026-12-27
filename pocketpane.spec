@@ -29,6 +29,7 @@ def slim(toc):
 
 app = Analysis(["pocketpane.pyw"], excludes=EXCLUDES, datas=[
     ("iphone_mirror/remote/page", "iphone_mirror/remote/page"), ("iphone_mirror/icon.png", "iphone_mirror"),
+    ("LICENSE", "."), ("licenses", "licenses"),
 ])
 ctl = Analysis(
     ["pocketpane_control.py"],

@@ -1,12 +1,12 @@
 """Screen-mirroring video: TCP stream parsing, AES-CTR decryption, H.264 decoding."""
 import asyncio
+import contextlib
 import hashlib
 import logging
 import math
 import queue
 import struct
 import threading
-import time
 
 import av
 import numpy as np
@@ -90,11 +90,14 @@ class VideoDecoder(threading.Thread):
         self._codec = None
         self._codec_name = "h264"
         self.turn = 0  # degrees clockwise to turn the picture; AirPlay sends it upright
+        # which stream is wanted, and which one the thread is working on: what is left of an
+        # earlier one is neither decoded nor shown
+        self._stream = self._playing = 0
+        self._lock = threading.Lock()
         self._stopping = False
 
     def submit(self, data: bytes):
-        if data and not isinstance(data, str):
-            self.bytes += len(data)
+        self.bytes += len(data)
         try:
             self.q.put_nowait(data)
         except queue.Full:
@@ -103,9 +106,14 @@ class VideoDecoder(threading.Thread):
                 log.warning("decoder queue full, dropping frames (%d so far)", self.dropped)
 
     def reset(self, codec="h264"):
-        """A new stream starts."""
-        self.turn = 0
-        self.submit(codec)
+        """A stream has ended or a new one starts. After this, on_frame gets nothing of the old one."""
+        with self._lock:
+            self._stream += 1
+            self.turn = 0
+            with contextlib.suppress(queue.Empty):  # also makes room: this message must not get lost
+                while True:
+                    self.q.get_nowait()
+            self.q.put_nowait((self._stream, codec))
 
     def stop(self):
         self._stopping = True
@@ -125,11 +133,11 @@ class VideoDecoder(threading.Thread):
             data = self.q.get()
             if self._stopping:
                 break
-            if isinstance(data, str):  # a new stream starts
-                self._codec, self._codec_name = None, data
+            if isinstance(data, tuple):  # a new stream starts
+                self._codec, (self._playing, self._codec_name) = None, data
                 self.last_frame = None
                 continue
-            if not data:  # never pass an empty packet: it flushes the decoder into EOF
+            if self._playing != self._stream or not data:  # never pass an empty packet: it flushes the decoder into EOF
                 continue
             if self._codec is None:
                 self._codec = self._new_codec()
@@ -142,7 +150,7 @@ class VideoDecoder(threading.Thread):
             rec = self.recorder
             if rec is not None:
                 for f in frames:
-                    rec.video(f)
+                    rec.video(f, self.turn)
             if not frames or not self.q.empty():
                 continue  # behind: skip conversion, keep decoding references
             frame = frames[-1]
@@ -152,11 +160,13 @@ class VideoDecoder(threading.Thread):
                 log.exception("frame conversion failed")
 
     def _deliver(self, frame):
-        self.last_frame = frame
         turn = self.turn
         img = to_bgra(frame, self.target, self._scaler, turn) if self.visible else None
         size = (frame.height, frame.width) if turn % 180 else (frame.width, frame.height)
-        self.on_frame(img, *size)
+        with self._lock:
+            if self._playing == self._stream:
+                self.last_frame = frame
+                self.on_frame(img, *size)
 
 
 class MirrorStream:

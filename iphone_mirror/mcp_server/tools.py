@@ -113,6 +113,8 @@ def _cut_off(elements: Any) -> dict[str, Any]:
     why = getattr(elements, "truncated", None)
     if not why:
         return {}
+    if why == "unreadable":
+        return {"truncated": why, "note": "The screen could not be read. Try again."}
     return {"truncated": why, "note": f"Elements are missing: reading stopped at the {why}. Raise it to get more."}
 
 

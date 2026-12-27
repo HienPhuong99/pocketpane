@@ -283,6 +283,8 @@ VI = {
     "Get iTunes": "Tải iTunes",
     "Show Developer Mode": "Hiện Chế độ nhà phát triển",
     "Download WebDriverAgent": "Tải WebDriverAgent",
+    "The download is not the file that PocketPane knows, so it was not used. Try again later.":
+        "Tệp tải về không đúng bản mà PocketPane biết nên không được dùng. Hãy thử lại sau.",
     "Open Sideloadly": "Mở Sideloadly",
     "Turn on control": "Bật điều khiển",
     "Checking...": "Đang kiểm tra...",

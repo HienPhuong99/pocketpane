@@ -310,8 +310,10 @@ class Connection:
             raise ValueError("invalid fp-setup length")
 
     def _mirror_event(self, event, **info):
-        if event == "mirror_stopped" and self.rx._mirror_owner is not self:
-            return
+        if event == "mirror_stopped":
+            if self.rx._mirror_owner is not self:
+                return
+            self.rx.decoder.reset()
         self.rx.emit(event, **info)
 
     async def on_setup(self, req, resp):
@@ -508,7 +510,7 @@ class Receiver:
             frame = self.decoder.last_frame  # read once: the decoder thread clears it when a stream starts
             if frame is not None and (self._mirror_owner is not None or self._live_shown):
                 # iOS sends frames only when the screen changes: start from what is shown now
-                self.recorder.video(frame)
+                self.recorder.video(frame, self.decoder.turn)
             self.decoder.recorder = self.recorder
             if self.player is not None:
                 self.player.recorder = self.recorder
@@ -568,6 +570,7 @@ class Receiver:
 
     def release_mirror(self, conn) -> bool:
         if self._mirror_owner is conn:
+            self.decoder.reset()  # first: once there is no owner, the iPhone's own stream may start
             self._mirror_owner = None
             return True
         return False
@@ -675,6 +678,7 @@ class Receiver:
 
     def rename(self, name: str):
         """Change the name shown on the iPhone and re-announce the receiver."""
+        name = discovery.fit_name(name)
         self.settings["name"] = name
         self.settings.save()
         if not self.loop or not self.advertiser:

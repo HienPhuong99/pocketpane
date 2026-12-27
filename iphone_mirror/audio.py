@@ -40,8 +40,12 @@ class Player:
         try:
             import sounddevice as sd
 
+            # The first output of MME, "Sound Mapper", is whatever Windows plays on: it goes along when the
+            # user changes that. PortAudio's own default is the device that was in use at the start.
+            mme = next((a for a in sd.query_hostapis() if a["name"] == "MME"), {"devices": ()})
+            mapper = next((d for d in mme["devices"] if sd.query_devices(d)["max_output_channels"]), None)
             self._stream = sd.OutputStream(
-                samplerate=RATE, channels=2, dtype="int16", latency="low", callback=self._callback
+                device=mapper, samplerate=RATE, channels=2, dtype="int16", latency="low", callback=self._callback
             )
             self._stream.start()
         except Exception as e:

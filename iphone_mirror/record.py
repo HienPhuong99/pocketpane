@@ -25,6 +25,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
+import numpy as np
 from av.video.frame import PictureType
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,16 @@ STILL_S = 0.5  # seconds without a new frame after which the current picture is 
 AUDIO_RESYNC = RATE // 10  # audio this much later than its expected position starts a new run
 MOVFLAGS = "frag_keyframe+empty_moov+default_base_moof"
 MS = Fraction(1, 1000)
+
+
+def turned(frame, turn):
+    """A yuv420p frame turned clockwise by a multiple of 90 degrees."""
+    size = (frame.height, frame.width) if turn % 180 else (frame.width, frame.height)
+    out = av.VideoFrame(*size, "yuv420p")
+    for a, b in zip(frame.planes, out.planes):
+        a, b = (np.frombuffer(p, np.uint8).reshape(p.height, p.line_size)[:, :p.width] for p in (a, b))
+        b[:] = np.rot90(a, -(turn // 90))
+    return out
 
 
 class Recorder:
@@ -52,8 +63,8 @@ class Recorder:
         self.frames = 0
         self.error = None  # set (str) when the file could not be written or finished; nothing is recorded any more
         self._q = queue.Queue()  # bounded for video only (see _put), so audio is never dropped
-        self._last_video = -1.0
-        self._shown = None  # what the iPhone shows now, also when the frame-rate cap skipped it
+        self._next_video = 0.0  # when the frame-rate cap lets the next one pass
+        self._shown = None  # (frame, turn): what the iPhone shows now, also when the frame-rate cap skipped it
         self._written = self._last_key = 0.0  # when the last frame / key frame was encoded
         self._last_pts = -1
         self._out = self._vs = self._as = None
@@ -71,15 +82,18 @@ class Recorder:
     def alive(self) -> bool:
         return self.error is None and self._thread.is_alive()
 
-    def video(self, frame):
+    def video(self, frame, turn=0):
+        """turn: degrees clockwise that make the picture upright."""
         now = time.perf_counter()
         if self.error is not None:
             return
-        self._shown = frame
-        if now - self._last_video < 1 / MAX_FPS:
+        self._shown = shown = frame, turn
+        if now < self._next_video:
             return
-        self._last_video = now
-        self._put(("v", frame, now))
+        # counted from when it was due, not from now: else 30 fps that come a little early lose every other frame
+        on_time = now - self._next_video < 1 / MAX_FPS
+        self._next_video = (self._next_video if on_time else now) + 1 / MAX_FPS
+        self._put(("v", shown, now))
 
     def audio(self, pcm):
         if self.with_audio and self.error is None:
@@ -112,7 +126,7 @@ class Recorder:
                 except queue.Empty:
                     kind, data, t = "still", None, time.perf_counter()
                 if kind == "v":
-                    self._encode_video(data, t)
+                    self._encode_video(*data, t)
                     continue
                 if kind == "a" and self._out is not None:
                     self._encode_audio(data, t)
@@ -121,7 +135,7 @@ class Recorder:
                 shown = self._shown
                 if (self._out is not None and shown is not None and self._q.empty()
                         and t - self._written >= (1 / MAX_FPS if kind == "end" else STILL_S)):
-                    self._encode_video(shown, t)
+                    self._encode_video(*shown, t)
                 if kind == "end":
                     break
         except Exception as e:
@@ -180,12 +194,14 @@ class Recorder:
             log.exception("could not close the recording")
             self.error = self.error or str(e) or type(e).__name__
 
-    def _encode_video(self, frame, t):
-        w, h = frame.width & ~1, frame.height & ~1  # yuv420p needs even sizes
-        if self._size != (w, h):
+    def _encode_video(self, frame, turn, t):
+        # yuv420p needs even sizes
+        f = frame.reformat(width=frame.width & ~1, height=frame.height & ~1, format="yuv420p")
+        if turn % 360:
+            f = turned(f, turn)
+        if self._size != (f.width, f.height):
             self._close()
-            self._open(w, h, t)
-        f = frame.reformat(width=w, height=h, format="yuv420p")
+            self._open(f.width, f.height, t)
         f.pts = self._last_pts = max(int((t - self._part_t0) * 1000), self._last_pts + 1)
         f.time_base = MS
         # key frames by time: a still screen gives only a few frames per second. Always set the type:

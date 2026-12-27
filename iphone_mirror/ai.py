@@ -266,7 +266,7 @@ class Assistant(QObject):
         text = str(text or "").replace("**", "").replace("`", "").strip()  # shown as plain text
         if ok:
             self._finish(text or "Done.", ok=True)
-        elif any(s in text.lower() for s in ("auth", "/login", "signed in", "logged in")):
+        elif re.search(r"auth(?![a-z])|authenti|authoriz|/login|signed in|logged in", text.lower()):  # not "author"
             self._finish(signed_out(maker(self._model)), forget=True)
         else:
             self._finish(text or "The AI could not finish this.", forget=True)

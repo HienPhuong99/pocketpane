@@ -8,6 +8,7 @@ Steps (each is a pymobiledevice3 CLI call, run in the background without a conso
      (iOS 17.4+: through a userspace tunnel, no admin rights needed)
   5. forward a local TCP port to WDA's port 8100 on the phone
 """
+import hashlib
 import io
 import json
 import logging
@@ -28,7 +29,10 @@ from .wda import WDA, WDAError, describe_error
 log = logging.getLogger(__name__)
 
 WDA_PORT = 8100
-WDA_RELEASE_URL = "https://github.com/appium/WebDriverAgent/releases/latest/download/WebDriverAgentRunner-Runner.zip"
+# one version, checked: it gets to operate the iPhone. For a newer one take both from its page on GitHub
+WDA_RELEASE_URL = "https://github.com/appium/WebDriverAgent/releases/download/v16.15.3/WebDriverAgentRunner-Runner.zip"
+WDA_SHA256 = "2176793538d902f6b1e61291e9997f68d306541f222ea715d256a7c6ce9d4fc5"
+WDA_MAX_BYTES = 100 << 20
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 USBMUXD_WINDOWS = ("127.0.0.1", 27015)  # Apple Mobile Device Service
 
@@ -591,7 +595,7 @@ def download_wda_ipa(dest: Path = None, progress=print, url: str = WDA_RELEASE_U
     req = urllib.request.Request(url, headers={"User-Agent": "iphone-mirror"})
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
-            data = r.read()
+            data = r.read(WDA_MAX_BYTES)
     except urllib.error.HTTPError as e:
         raise UsbError(f"Download failed: HTTP {e.code}") from None
     except urllib.error.URLError as e:
@@ -599,6 +603,8 @@ def download_wda_ipa(dest: Path = None, progress=print, url: str = WDA_RELEASE_U
         raise UsbError(f"Download failed: {reason}") from None
     except OSError as e:
         raise UsbError(f"Download failed: {describe_error(e)}") from None
+    if hashlib.sha256(data).hexdigest() != WDA_SHA256:
+        raise UsbError("The download is not the file that PocketPane knows, so it was not used. Try again later.")
     progress(f"Downloaded {len(data) / 1e6:.1f} MB, building the .ipa...")
     try:
         src = zipfile.ZipFile(io.BytesIO(data))

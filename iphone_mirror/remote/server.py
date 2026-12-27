@@ -304,6 +304,17 @@ class Remote:
                     except Exception as e:
                         log.info("remote input failed: %s", type(e).__name__)  # not str(e): it may hold typed text
 
+    def _wait_turn(self, guest, event):
+        """Moves that come while the iPhone is busy become one here already: they must not fill the queue."""
+        with self._inputs.mutex:
+            waiting = self._inputs.queue
+            if waiting and waiting[-1] and waiting[-1][0] is guest and waiting[-1][2] == self._cut:
+                both = self.target.join(waiting[-1][1], event)
+                if both is not None:
+                    waiting[-1] = guest, both, self._cut
+                    return
+        self._inputs.put_nowait((guest, event, self._cut))
+
     def _next(self):
         item = self._inputs.get()
         with self._inputs.mutex:
@@ -598,7 +609,7 @@ class Remote:
                 if not isinstance(events, list) or not all(isinstance(e, list) and e for e in events):
                     break
                 for event in events:
-                    self._inputs.put_nowait((guest, event, self._cut))
+                    self._wait_turn(guest, event)
         except OSError:
             pass  # the connection broke
         except (queue.Full, ValueError):
