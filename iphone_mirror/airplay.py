@@ -467,8 +467,10 @@ class Receiver:
 
     def __init__(self, settings, on_frame, on_event):
         self.settings = settings
-        self.identity = ServerIdentity(settings["ed25519_seed"])
-        self.pk_hex = self.identity.public.hex()
+        seed = settings["ed25519_seed"]
+        # An iPhone never asks for the code of a receiver whose key it knows from before: another key while
+        # codes are needed, so that this PC is new to it.
+        self._identities = ServerIdentity(seed), ServerIdentity(hashlib.sha256(b"code" + bytes.fromhex(seed)).hexdigest())
         self.on_event = on_event
         self.decoder = VideoDecoder(on_frame)
         self.player = None
@@ -491,6 +493,14 @@ class Receiver:
         self._live_name = None
         self._thread = None
         self._server = None
+
+    @property
+    def identity(self):
+        return self._identities[bool(self.settings.get("only_allowed"))]
+
+    @property
+    def pk_hex(self):
+        return self.identity.public.hex()
 
     def emit(self, event, **info):
         rec = self.recorder  # read once: the GUI thread may stop the recording
@@ -754,6 +764,7 @@ class Receiver:
         if restart or not self.advertised:
             self.advertiser.stop()
         if self.advertised:
+            self.advertiser.pk_hex = self.pk_hex
             self.advertiser.start()
 
     def rename(self, name: str):

@@ -341,7 +341,9 @@ class AllowedDevicesTest(unittest.TestCase):
 
     def test_a_new_iphone_is_given_a_code(self):
         me, mine, other = "AA:BB:CC:00:00:01", "11" * 32, "22" * 32
+        known = self.rx.pk_hex
         self.rx.set_only_allowed(True)
+        self.assertNotEqual(self.rx.pk_hex, known)  # an iPhone that knows this PC would not ask for the code
         self.assertEqual(discovery.airplay_txt(self.settings, "")["pw"], "true")
         self.assertIn("-> 470", self.with_code(me, mine, wrong=True))
         self.assertEqual(self.events[-1], ("pin", {"code": ""}))
