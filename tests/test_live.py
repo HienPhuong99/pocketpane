@@ -143,6 +143,25 @@ class NoticeTest(unittest.TestCase):
         self.assertLess(native.BUTTON_MAP["lock"][2], 0.3)  # held longer it opens Siri
 
 
+class RestartTest(unittest.TestCase):
+    def test_the_sound_comes_back_with_the_picture(self):
+        async def run(silent_for, force, audio_error=None):
+            done = []
+            server = live._Server(mock.MagicMock(), mock.AsyncMock())
+            server._last_packet_t = asyncio.get_running_loop().time() - silent_for
+            server._stop_audio_stream = mock.AsyncMock(side_effect=lambda: done.append("stop sound"))
+            server._ensure_audio_stream = mock.AsyncMock(side_effect=audio_error or (lambda: done.append("sound")))
+            with mock.patch.object(live.ScreenStreamServer, "_ensure_fresh_stream",
+                                   mock.AsyncMock(side_effect=lambda force: done.append("picture"))):
+                await server._ensure_fresh_stream(force)
+            return done
+
+        self.assertEqual(asyncio.run(run(6, True)), ["stop sound", "sound", "picture"])
+        self.assertEqual(asyncio.run(run(6, True, OSError("gone"))), ["stop sound", "picture"])
+        self.assertEqual(asyncio.run(run(0, True)), ["picture"])  # only the picture was restarted: the sound goes on
+        self.assertEqual(asyncio.run(run(6, False)), ["picture"])
+
+
 class TouchTest(unittest.TestCase):
     def test_a_turned_screen_is_touched_where_the_picture_shows_it(self):
         marked = np.zeros((40, 20), np.uint8)

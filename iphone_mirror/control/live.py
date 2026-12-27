@@ -73,6 +73,17 @@ class _Server(ScreenStreamServer):
         await super()._stop_hid()
         await self.on_restart()  # touch connections of the previous stream are dead
 
+    async def _ensure_fresh_stream(self, force=False):
+        if force and asyncio.get_running_loop().time() - self._last_packet_t > 3:
+            # the iPhone ended the picture and the sound; the library starts only the picture again
+            try:
+                async with self._audio_lock:
+                    await self._stop_audio_stream()
+                await self._ensure_audio_stream()
+            except Exception as e:
+                log.warning("no sound: %s", e)
+        await super()._ensure_fresh_stream(force)
+
 
 class NativeDevice(WDA):
     """The calls Controller makes to a WDA, carried out by the iPhone itself. ``screen`` (airplay.Receiver)
