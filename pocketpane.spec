@@ -33,7 +33,7 @@ app = Analysis(["pocketpane.pyw"], excludes=EXCLUDES, datas=[
 ])
 ctl = Analysis(
     ["pocketpane_control.py"],
-    datas=datas, binaries=binaries, hiddenimports=hidden, excludes=EXCLUDES,
+    datas=datas, binaries=binaries, hiddenimports=hidden, excludes=EXCLUDES + ["PySide6"],  # lang.py can ask Qt for the language; not needed here
 )
 
 exe_app = EXE(PYZ(app.pure), app.scripts, exclude_binaries=True, name="PocketPane", console=False,

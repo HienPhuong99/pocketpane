@@ -126,7 +126,7 @@ class VietnameseTest(unittest.TestCase):
         folder = Path(ui.__file__).parent
         code = "".join((folder / f).read_text(encoding="utf-8") for f in (
             "ui.py", "ai.py", "launcher.py", "control/__init__.py", "control/usb.py", "control/native.py",
-            "control/setup.py", "setup_window.py", "settings_window.py", "photos.py", "remote/window.py", "__main__.py"))
+            "control/setup.py", "mcp_server/consent.py", "setup_window.py", "settings_window.py", "photos.py", "remote/window.py", "__main__.py"))
         code = re.sub(r'"\s*\n?\s*f?"', "", code)  # texts written in several pieces
         code = re.sub(r"\{[^{}\n\"]*\}", "{}", code).replace("\\n", "\n").replace('\\"', '"')
         missing = [k for k in lang.VI if not all(part in code for part in k.removesuffix("...").removesuffix(":").split("{}"))]

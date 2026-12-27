@@ -389,6 +389,12 @@ VI = {
     "Copy All": "Chép hết",
     "Read Again": "Đọc lại",
     # Ask AI
+    'The AI wants to tap "{}" on the iPhone.\n\nAllow it?': 'AI muốn bấm "{}" trên iPhone.\n\nCho phép không?',
+    "The AI wants to tap a place on the iPhone that has no name, so PocketPane cannot tell what it does.\n\nAllow it?":
+        "AI muốn bấm vào một chỗ không có tên trên iPhone, nên PocketPane không biết nó làm gì.\n\nCho phép không?",
+    'The AI wants to press Enter on the iPhone next to "{}", which may send the text.\n\nAllow it?':
+        'AI muốn bấm Enter trên iPhone, cạnh nút "{}", có thể sẽ gửi chữ đi.\n\nCho phép không?',
+    "The AI wants to open this link on the iPhone:\n{}\n\nAllow it?": "AI muốn mở link này trên iPhone:\n{}\n\nCho phép không?",
     "Ask AI...": "Nhờ AI...",
     "Ask AI": "Nhờ AI",
     "Thinking": "Đang nghĩ",

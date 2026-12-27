@@ -102,7 +102,8 @@ Các lệnh `tap`, `home` và `type` mặc định gửi tới `http://127.0.0.1
   PocketPane chỉ khởi động chương trình đó, không thấy tài khoản của bạn và bỏ mọi khóa API khỏi môi trường chạy. Nó tự dừng nếu Claude báo đang tính tiền ngoài gói, và tắt AI Credits của Google trong phiên của mình. Riêng khi bạn đăng nhập Antigravity bằng dự án Google Cloud (Pay As You Go), Google vẫn tính tiền dự án đó.
 - **Dùng lại yêu cầu:** phím mũi tên lên/xuống trong ô Nhờ AI gọi lại các yêu cầu trước. Menu **Yêu cầu AI đã lưu** lưu yêu cầu hay dùng để chạy lại bằng một cú bấm.
 - **Tiết kiệm:** mặc định dùng Claude Haiku. AI đọc danh sách nút dạng chữ trước, chỉ chụp màn hình khi cần. Cuộc trò chuyện tự quên sau 10 phút, mỗi yêu cầu tối đa 40 bước.
-- **Quyền:** AI chỉ có công cụ iPhone, không đọc tệp hay chạy lệnh trên PC. Nội dung màn hình iPhone được gửi cho Anthropic hoặc Google khi AI đang làm; Google có thể dùng nó để cải thiện sản phẩm, tắt bằng `/config` trong `agy` (Enable Telemetry). AI được dặn phải hỏi trước khi gửi, mua, xóa và không gõ mật khẩu, nhưng vẫn có thể nhầm: hãy nhìn khi nó làm.
+- **Quyền:** AI chỉ có công cụ iPhone, không đọc tệp hay chạy lệnh trên PC. Nội dung màn hình iPhone được gửi cho Anthropic hoặc Google khi AI đang làm; Google có thể dùng nó để cải thiện sản phẩm, tắt bằng `/config` trong `agy` (Enable Telemetry). AI được dặn không gõ mật khẩu.
+- **Hỏi trước khi làm:** trước khi AI bấm nút như Gửi, Đăng, Gọi, Mua, Thanh toán, Xóa, Cho phép, bấm vào chỗ không có tên, bấm Enter cạnh nút Gửi hoặc mở link, PocketPane hiện hộp hỏi trên PC. Không trả lời trong 50 giây là không cho. Mỗi trang web chỉ hỏi một lần trong một cuộc trò chuyện. Cách này dựa vào chữ trên nút (tiếng Việt và tiếng Anh), nên không nhận ra thao tác vuốt để xóa, dòng bấm vào là gọi (như Gần đây trong app Điện thoại) hay nút tiếng khác: hãy nhìn khi AI làm.
 
 ## Điều khiển từ thiết bị khác: chi tiết
 
