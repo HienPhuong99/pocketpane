@@ -240,6 +240,17 @@ class SettingsTest(unittest.TestCase):
         w.rename()  # only looked at: the PC stays announced
         self.assertEqual((self.win.rx.rename.call_count, w.name.text()), (1, self.win.settings["name"]))
 
+    def test_speaker(self):
+        self.win.settings["speaker"] = "Gone"
+        with mock.patch("iphone_mirror.audio.speakers", return_value=["Desk", "Headphones"]):
+            w = self.open()
+        box = next(b for b in w.findChildren(QComboBox) if b.findText("Headphones") >= 0)
+        self.assertEqual(box.currentText(), "Gone (not connected)")
+        box.activated.emit(box.findText("Headphones"))
+        self.win.rx.set_speaker.assert_called_once_with("Headphones")
+        box.activated.emit(box.findText("Same as Windows"))
+        self.win.rx.set_speaker.assert_called_with("")
+
     def test_one_folder_for_everything(self):
         w = self.open()
         self.assertEqual(save_folder(self.win.settings, "Videos"), Path.home() / "Videos" / "PocketPane")
@@ -251,7 +262,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(self.win.files.folder, Path.home() / "Downloads" / "PocketPane")
 
     def test_every_window_is_in_vietnamese(self):
-        same = {"OK", "PocketPane", "Language / Ngôn ngữ", "iPhone", "", "✖", "•", "–", "✔", "!"}
+        same = {"OK", "PocketPane", "Loa", "Language / Ngôn ngữ", "iPhone", "", "✖", "•", "–", "✔", "!"}
         w = self.open()
         w.set_language("vi")
         steps = [setup.Step(k, setup.FAIL, detail, list(setup_window.BUTTONS)) for k, detail in zip(setup.TITLES, (

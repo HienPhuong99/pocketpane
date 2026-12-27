@@ -260,6 +260,7 @@ File cấu hình `%LOCALAPPDATA%\PocketPane\settings.json` được tạo tự �
 | `width`, `height` | `1920`, `1080` | Kích thước luồng video yêu cầu từ iPhone (`height` quyết định độ phân giải) |
 | `fps` | `60` | Tốc độ khung hình yêu cầu từ iPhone |
 | `audio` | `true` | Phát âm thanh của iPhone trên PC |
+| `speaker` | trống | Loa phát tiếng iPhone, theo tên của Windows (31 ký tự đầu). Để trống: theo loa của Windows |
 | `always_on_top` | `false` | Giữ cửa sổ luôn nổi trên các cửa sổ khác |
 | `opacity` | `1.0` | Độ trong suốt của cửa sổ (`0.3` – `1.0`) |
 | `folder` | trống | Một thư mục chung để lưu ảnh, video và tệp nhận được. Để trống: `PocketPane` trong Pictures, Videos và Downloads |
@@ -281,7 +282,7 @@ Xóa file này sẽ đặt lại toàn bộ cài đặt về mặc định và i
 - **Video.** Luồng hình ảnh phản chiếu là H.264 truyền qua TCP, mã hóa bằng AES-128-CTR với khóa dẫn xuất từ khóa FairPlay và khóa chung `pair-verify`. PyAV (FFmpeg) giải mã ở luồng nền và co giãn khung hình khớp chính xác với kích thước điểm ảnh thực của cửa sổ.
 - **Âm thanh.** Chuẩn AAC-ELD truyền qua RTP/UDP, mã hóa AES-CBC, được giải mã bằng PyAV và phát ra loa qua thư viện `sounddevice`.
 - **Giao diện cửa sổ.** PySide6 (Qt) vẽ cửa sổ không viền, nền trong suốt, bo góc tròn cùng khung máy, màn hình chờ và thanh nút bấm điều khiển.
-- **iOS 27 trở lên.** `pymobiledevice3` mở đường hầm CoreDevice tới iPhone qua cáp hoặc Wi-Fi. Hình, tiếng và thao tác đi thẳng trong đường hầm đó, không qua AirPlay hay WebDriverAgent.
+- **iOS 27 trở lên.** `pymobiledevice3` mở đường hầm CoreDevice tới iPhone qua cáp hoặc Wi-Fi. Hình, tiếng và thao tác đi thẳng trong đường hầm đó, không qua AirPlay hay WebDriverAgent. Khi iPhone đó gửi tiếng qua AirPlay, tiếng của đường hầm bị bỏ để không phát trùng. Khi iPhone kết thúc AirPlay (người dùng chọn *Loa iPhone*), PC tự tắt tiếng cho đến khi bật lại hoặc iPhone chọn lại PC.
 - **Điều khiển USB (iOS 26 trở xuống).** `pymobiledevice3` tìm iPhone qua `usbmux`, kiểm tra Developer Mode, gắn Developer Disk Image, khởi chạy WebDriverAgent dưới dạng bài kiểm thử XCUITest (trên iOS 17+ đi qua userspace tunnel) và chuyển tiếp một cổng nội bộ trên PC vào cổng `8100` của WDA. Thao tác chuột và bàn phím được chuyển thành các lời gọi HTTP tới WDA (chạm, vuốt, nhập chữ, bấm nút cứng).
 
 ## Phát triển

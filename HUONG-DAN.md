@@ -116,6 +116,7 @@ Dùng điện thoại hay máy tính khác để điều khiển **iPhone** *(iO
 | Cửa sổ luôn nằm trên cùng | Nút ghim trên thanh đầu |
 | Xem toàn màn hình | `F11` |
 | Hình nét hơn hoặc nhẹ hơn khi chiếu | Cài đặt > Chất lượng hình, áp dụng từ lần chiếu sau |
+| Nghe tiếng iPhone ra loa hoặc tai nghe khác | Cài đặt > Loa. Rút loa đó ra thì app phát ra loa của Windows, cắm lại thì tự quay về |
 | App tự chạy khi mở máy | Cài đặt > Mở cùng Windows |
 | Chặn iPhone lạ chiếu lên PC | Cài đặt > Chỉ iPhone được phép mới kết nối được. iPhone nào chiếu lần đầu phải nhập mã 4 số hiện trên PC |
 | Đổi tên PC hiện trên iPhone | Cài đặt > Tên PC |
@@ -153,7 +154,10 @@ iOS khóa camera khi đang bị điều khiển. Nhấn `Ctrl + U` để tắt �
 Phim có bản quyền, iPhone chặn chiếu. Không sửa được.
 
 **Không có tiếng**
-Nhấn `Ctrl + M`, rồi xem Windows có đang phát đúng loa không.
+Nhấn `Ctrl + M`, rồi xem **Cài đặt > Loa** và loa của Windows có đúng cái bạn đang nghe không.
+
+**Muốn nghe ở iPhone thay vì PC, hoặc ngược lại**
+Mở Trung tâm điều khiển trên iPhone, bấm vào ô nhạc rồi nút chọn loa. Chọn **Loa iPhone** thì chỉ iPhone phát, chọn tên PC thì chỉ PC phát. Muốn nghe cả hai nơi thì chọn **Loa iPhone** rồi nhấn `Ctrl + M`.
 
 **Bấm nút âm lượng trên iPhone mà tiếng ở PC không đổi**
 Nút trên iPhone chỉ chỉnh được tiếng ở PC khi bạn đang bật *Phản chiếu màn hình*. Lúc app nối trực tiếp (iOS 27, không phản chiếu) thì chỉnh bằng âm lượng của Windows.
