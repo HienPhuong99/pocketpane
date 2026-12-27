@@ -10,6 +10,7 @@ import threading
 
 import av
 import numpy as np
+from av.codec.hwaccel import HWAccel
 from av.video.reformatter import VideoReformatter
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -89,6 +90,7 @@ class VideoDecoder(threading.Thread):
         self.dropped = 0  # access units dropped because the queue was full
         self._codec = None
         self._codec_name = "h264"
+        self.graphics_card, self._failed = True, 0  # decode HEVC there; errors in a row
         self.turn = 0  # degrees clockwise to turn the picture; AirPlay sends it upright
         # which stream is wanted, and which one the thread is working on: what is left of an
         # earlier one is neither decoded nor shown
@@ -120,7 +122,13 @@ class VideoDecoder(threading.Thread):
         self.submit(b"")
 
     def _new_codec(self):
-        c = av.CodecContext.create(self._codec_name, "r")
+        c = None
+        if self._codec_name == "hevc" and self.graphics_card:
+            # the iPhone's own stream has 3.8 million pixels per frame: at 60 fps too many for some processors
+            with contextlib.suppress(Exception):
+                c = av.CodecContext.create("hevc", "r", hwaccel=HWAccel("dxva2", allow_software_fallback=True))
+        if c is None:
+            c = av.CodecContext.create(self._codec_name, "r")
         try:
             c.thread_type = "SLICE"  # no frame-threading delay
         except Exception:
@@ -145,7 +153,12 @@ class VideoDecoder(threading.Thread):
                 frames = self._codec.decode(av.Packet(data))
             except av.error.FFmpegError as e:
                 log.debug("decode error: %s", e)
+                self._failed += 1
+                if self._failed == 30 and self.graphics_card and self._codec_name == "hevc":
+                    log.warning("the graphics card cannot decode this: %s", e)
+                    self.graphics_card, self._codec = False, None  # the next key frame starts it again
                 continue
+            self._failed = 0
             self.decoded += len(frames)
             rec = self.recorder
             if rec is not None:

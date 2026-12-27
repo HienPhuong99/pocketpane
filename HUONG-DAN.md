@@ -153,6 +153,12 @@ iOS khóa camera khi đang bị điều khiển. Nhấn `Ctrl + U` để tắt �
 **Netflix, Apple TV đen màn hình**
 Phim có bản quyền, iPhone chặn chiếu. Không sửa được.
 
+**Hình hoặc tiếng bị trễ, nhất là khi chơi game**
+- Cắm cáp. App tự chuyển sang cáp, vừa nhanh vừa đều hơn Wi-Fi.
+- Dùng Wi-Fi thì chọn mạng 5 GHz cho cả hai máy và ngồi gần cục phát. Mạng 2,4 GHz hay khựng.
+- Tai nghe Bluetooth tự nó đã trễ. Chơi game nên dùng loa hoặc tai nghe có dây.
+- Muốn phát trực tiếp bằng OBS: thêm nguồn **Window Capture** và chọn cửa sổ PocketPane.
+
 **Không có tiếng**
 Nhấn `Ctrl + M`, rồi xem **Cài đặt > Loa** và loa của Windows có đúng cái bạn đang nghe không.
 

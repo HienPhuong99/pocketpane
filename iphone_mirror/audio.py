@@ -24,36 +24,50 @@ CODECS = {
 }
 
 
+def _name(i):
+    caps = ctypes.create_string_buffer(84)  # WAVEOUTCAPSW: 8 bytes, then the name as WCHAR[32]
+    failed = ctypes.windll.winmm.waveOutGetDevCapsW(ctypes.c_size_t(i), caps, len(caps))
+    return "" if failed else caps.raw[8:72].decode("utf-16-le", "replace").split("\0")[0]
+
+
 def speakers() -> list:
-    """The outputs that Windows has right now, by the names (cut at 31 characters) that PortAudio's MME has too."""
-    winmm, names = ctypes.windll.winmm, []
-    for i in range(winmm.waveOutGetNumDevs()):
-        caps = ctypes.create_string_buffer(84)  # WAVEOUTCAPSW: 8 bytes, then the name as WCHAR[32]
-        if winmm.waveOutGetDevCapsW(ctypes.c_size_t(i), caps, len(caps)) == 0:
-            names.append(caps.raw[8:72].decode("utf-16-le", "replace").split("\0")[0])
-    return names
+    """The outputs that Windows has right now. It cuts their names at 31 characters."""
+    return [n for n in map(_name, range(ctypes.windll.winmm.waveOutGetNumDevs())) if n]
+
+
+def windows_speaker() -> str:
+    """The one that Windows itself plays on; "" if there is none."""
+    i, flags = ctypes.c_uint32(0xFFFFFFFF), ctypes.c_uint32()
+    DRVM_MAPPER_PREFERRED_GET = 0x2015
+    failed = ctypes.windll.winmm.waveOutMessage(
+        ctypes.c_void_p(0xFFFFFFFF), DRVM_MAPPER_PREFERRED_GET, ctypes.byref(i), ctypes.byref(flags))
+    return "" if failed or i.value == 0xFFFFFFFF else _name(i.value)
 
 
 class Player:
     """Small jitter buffer in front of a sounddevice output stream."""
 
-    PREBUFFER = int(RATE * 0.08)
+    SPARE = int(RATE * 0.02)  # what should be left in the buffer at its lowest; twice that before it starts
+    MAX_SPARE = int(RATE * 0.06)
     MAX_BUFFER = int(RATE * 0.35)
+    TRIM_S = 0.5  # what was never needed in this time is only delay
 
-    CHECK_S = 3  # how often to see whether the speaker is still there, or back
+    CHECK_S = 1  # how often to see whether it is still the right speaker
 
     def __init__(self, speaker=""):
         self._chunks = collections.deque()
         self._buffered = 0
         self._lock = threading.Lock()
         self._started = False
+        self._spare, self._low, self._trimmed, self._dry = self.SPARE, None, 0.0, 0.0
         self.gain = 1.0
         self.muted = False
         self.recorder = None  # record.Recorder while recording (muting only silences the speakers)
         self.speaker = speaker  # "": whatever Windows plays on
         self._device = threading.Lock()  # held while the output is opened or closed
         self._stream = None
-        self._opened = self._closed = self._missing = False
+        self._opened = self._closed = False
+        self._on = None  # the name of the speaker in use
         self._called = self._checked = 0.0
         self._open()
 
@@ -64,43 +78,55 @@ class Player:
     def _reopen(self):  # it takes a moment, which neither the window nor the network should wait for
         threading.Thread(target=self._open, name="speaker", daemon=True).start()
 
+    def _wanted(self):
+        """The chosen speaker, or the one of Windows while that is not connected."""
+        return self.speaker if self.speaker and self.speaker in speakers() else windows_speaker()
+
     def _open(self):
         with self._device:
             self._close()
             if self._closed:
                 return
             self._called = self._checked = time.monotonic()
-            self._open_stream(self.speaker)
+            self._on = self._wanted()
+            try:
+                import sounddevice as sd
 
-    def _open_stream(self, speaker):
-        try:
-            import sounddevice as sd
+                if self._opened:  # PortAudio lists the devices only when it starts
+                    sd._terminate()
+                    sd._initialize()
+                self._opened = True
+                for api, latency, extra in (
+                    ("Windows WASAPI", 0.03, sd.WasapiSettings(auto_convert=True)),
+                    ("MME", "low", None),  # 90 ms; plays everywhere
+                ):
+                    try:
+                        self._open_stream(sd, api, latency, extra)
+                        log.info("speaker: %s (%s, %.0f ms)", self._on, api, self._stream.latency * 1000)
+                        return
+                    except Exception as e:
+                        log.warning("no sound over %s: %s", api, e)
+                        self._close()
+            except Exception as e:
+                log.error("audio output unavailable: %s", e)
 
-            if self._opened:  # PortAudio lists the devices only when it starts
-                sd._terminate()
-                sd._initialize()
-            self._opened = True
-            # The first output of MME, "Sound Mapper", is whatever Windows plays on: it goes along when the
-            # user changes that. PortAudio's own default is the device that was in use at the start.
-            mme = next((a for a in sd.query_hostapis() if a["name"] == "MME"), {"devices": ()})
-            outputs = [d for d in mme["devices"] if sd.query_devices(d)["max_output_channels"]]
-            chosen = next((d for d in outputs if speaker and sd.query_devices(d)["name"] == speaker), None)
-            self._missing = bool(speaker) and chosen is None
-            self._stream = sd.OutputStream(
-                device=chosen if chosen is not None else next(iter(outputs), None), samplerate=RATE, channels=2, dtype="int16", latency="low", callback=self._callback
-            )
-            self._stream.start()
-            log.info("speaker: %s", speaker if chosen is not None else "the one of Windows")
-        except Exception as e:
-            log.error("audio output unavailable: %s", e)
+    def _open_stream(self, sd, api, latency, extra):
+        host = next(a for a in sd.query_hostapis() if a["name"] == api)
+        found = [i for i in host["devices"] if (d := sd.query_devices(i))["max_output_channels"] and (
+            d["name"] == self._on or len(self._on) == 31 and d["name"].startswith(self._on))]
+        if not found and api != "MME":
+            raise LookupError(self._on)
+        self._stream = sd.OutputStream(
+            device=found[0] if found else None, samplerate=RATE, channels=2, dtype="int16", latency=latency,
+            extra_settings=extra, callback=self._callback)
+        self._stream.start()
 
-    def _check(self):
-        """The chosen speaker was unplugged: play on the one of Windows. It is back: play on it again."""
-        now = time.monotonic()
-        if not self.speaker or now - self._checked < self.CHECK_S:
+    def _check(self, now):
+        """Follow Windows to another speaker, leave the chosen one when it is unplugged, and go back to it."""
+        if now - self._checked < self.CHECK_S:
             return
         self._checked = now
-        if self._missing == (self.speaker in speakers()) or now - self._called > self.CHECK_S:
+        if self._wanted() != self._on or now - self._called > 3:
             self._reopen()
 
     def close(self):
@@ -122,20 +148,37 @@ class Player:
             self._chunks.clear()
             self._buffered = 0
             self._started = False
+            self._spare, self._low, self._dry = self.SPARE, None, 0.0
 
     def write(self, pcm: np.ndarray):
         """pcm: int16 array shaped (n, 2)."""
-        self._check()
+        now = time.monotonic()
+        self._check(now)
         rec = self.recorder
         if rec is not None:
             rec.audio(pcm)
         with self._lock:
             self._chunks.append(pcm)
             self._buffered += len(pcm)
-            while self._buffered > self.MAX_BUFFER and self._chunks:  # drift: drop oldest
-                self._buffered -= len(self._chunks.popleft())
-            if not self._started and self._buffered >= self.PREBUFFER:
+            if self._dry and now - self._dry < 0.3:  # it came too late (after a longer time: there was no sound)
+                self._spare = min(self._spare + self.SPARE // 2, self.MAX_SPARE)
+            self._dry = 0.0
+            if now - self._trimmed > self.TRIM_S:
+                if self._low is not None and self._low > 1.5 * self._spare:
+                    self._drop(self._low - self._spare)
+                self._trimmed, self._low = now, None
+            self._drop(self._buffered - self.MAX_BUFFER)
+            if not self._started and self._buffered >= 2 * self._spare:
                 self._started = True
+
+    def _drop(self, n):
+        """Skip n samples: what comes later is heard that much sooner."""
+        while n > 0 and self._chunks:
+            chunk = self._chunks.popleft()
+            if len(chunk) > n:
+                self._chunks.appendleft(chunk[n:])
+            self._buffered -= min(n, len(chunk))
+            n -= len(chunk)
 
     def _callback(self, outdata, frames, time_info, status):
         outdata.fill(0)
@@ -154,8 +197,9 @@ class Player:
                     self._chunks[0] = chunk[n:]
                 self._buffered -= n
                 pos += n
+            self._low = self._buffered if self._low is None else min(self._low, self._buffered)
             if pos < frames:  # underrun: refill before playing again
-                self._started = False
+                self._started, self._dry = False, self._called
         if self.muted:
             outdata.fill(0)
         elif self.gain < 0.999:
