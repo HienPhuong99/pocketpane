@@ -162,10 +162,11 @@ class VideoDecoder(threading.Thread):
 class MirrorStream:
     """Accepts the iPhone's mirror TCP connection and feeds the decoder."""
 
-    def __init__(self, aeskey: bytes, stream_connection_id: int, decoder: VideoDecoder, events):
+    def __init__(self, aeskey: bytes, stream_connection_id: int, decoder: VideoDecoder, events, remote_ip=None):
         self.decryptor = mirror_cipher(aeskey, stream_connection_id).decryptor()
         self.decoder = decoder
         self.events = events  # callable(event: str, **info)
+        self.remote_ip = remote_ip  # the iPhone; nobody else may connect here
         self.server = None
         self.port = 0
         self._sps_pps = None
@@ -193,8 +194,12 @@ class MirrorStream:
             self._task = None
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
-        self._task = asyncio.current_task()
         peer = writer.get_extra_info("peername")
+        if self._stopped or self._task is not None or self.remote_ip not in (None, peer[0]):
+            log.warning("refused a second or foreign mirror stream from %s", peer)
+            writer.close()  # it must not disturb the picture that is shown
+            return
+        self._task = asyncio.current_task()
         log.info("mirror stream connected from %s", peer)
         sock = writer.get_extra_info("socket")
         try:
@@ -220,6 +225,7 @@ class MirrorStream:
             log.exception("mirror stream error")
         finally:
             writer.close()
+            self._task = None  # the iPhone may connect again
             if not self._stopped:
                 self.events("mirror_stopped")
 

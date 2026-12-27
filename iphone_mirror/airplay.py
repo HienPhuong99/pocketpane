@@ -5,6 +5,7 @@ import hashlib
 import logging
 import math
 import plistlib
+import re
 import struct
 import threading
 import time
@@ -38,7 +39,8 @@ ADDRESS_CHECK_S = 10  # how soon the iPhone finds this PC again after its addres
 
 def clean_name(name) -> str:
     """One spelling for the name of an iPhone, over AirPlay and from its own connection."""
-    return " ".join(unicodedata.normalize("NFC", str(name or "")).split())[:64]
+    name = re.sub("[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", str(name or ""))  # they turn text around, to look like another
+    return " ".join(unicodedata.normalize("NFC", name).split())[:64]
 
 
 class DeviceDenied(Exception):
@@ -123,6 +125,7 @@ class Connection:
         self.client_name = None
         self.sent_name = None  # what the iPhone itself said, None if nothing
         self.device_id = ""
+        self.volume_db = 0.0
 
     # ---------------------------------------------------------------- I/O
     async def serve(self):
@@ -351,18 +354,18 @@ class Connection:
                     await rx.claim_mirror(self)
                     if self.mirror:
                         await self.mirror.stop()
-                    self.mirror = MirrorStream(self.aeskey, sid, rx.decoder, self._mirror_event)
+                    self.mirror = MirrorStream(self.aeskey, sid, rx.decoder, self._mirror_event, self.remote_ip)
                     port = await self.mirror.start()
                     res_streams.append({"dataPort": port, "type": 110})
                 elif stype == 96:
-                    if self.audio:
-                        self.audio.stop()
+                    self.stop_audio()
                     ct = int(s.get("ct", 8))
                     player = rx.get_player()
                     if player is None:
                         res_streams.append({"dataPort": 0, "controlPort": 0, "type": 96})
                         continue
-                    self.audio = AudioStream(self.aeskey, self.aesiv, ct, player)
+                    rx.claim_audio(self)
+                    self.audio = AudioStream(self.aeskey, self.aesiv, ct, player, self.remote_ip)
                     dport, cport = await self.audio.start()
                     res_streams.append({"dataPort": dport, "controlPort": cport, "type": 96})
                 else:
@@ -372,7 +375,7 @@ class Connection:
 
     def on_get_parameter(self, req, resp):
         if req.body.startswith(b"volume"):
-            resp.set(f"volume: {self.rx.volume_db:9.6f}\r\n".encode(), "text/parameters")
+            resp.set(f"volume: {self.volume_db:9.6f}\r\n".encode(), "text/parameters")
 
     def on_set_parameter(self, req):
         ct = req.header("Content-Type") or ""
@@ -380,7 +383,9 @@ class Connection:
             try:
                 vol = float(req.body.split(b":", 1)[1].strip())
                 if math.isfinite(vol):
-                    self.rx.set_volume(vol)
+                    self.volume_db = vol
+                    if self.rx._audio_owner is self:  # anyone on the network can connect and send this
+                        self.rx.set_volume(vol)
             except ValueError:
                 pass
 
@@ -392,9 +397,8 @@ class Connection:
             except Exception:
                 pass
         resp.headers.append(("Connection", "close"))
-        if 96 in types and self.audio:
-            self.audio.stop()
-            self.audio = None
+        if 96 in types:
+            self.stop_audio()
         if 110 in types and self.mirror:
             await self.mirror.stop()
             self.mirror = None
@@ -404,10 +408,14 @@ class Connection:
             await self.cleanup()
             resp.close = True
 
-    async def cleanup(self):
+    def stop_audio(self):
         if self.audio:
             self.audio.stop()
             self.audio = None
+        self.rx.release_audio(self)
+
+    async def cleanup(self):
+        self.stop_audio()
         had_mirror = self.mirror is not None
         if self.mirror:
             await self.mirror.stop()
@@ -441,6 +449,7 @@ class Receiver:
         # must never overlap (Advertiser is not thread-safe) or finish out of order
         self._mdns = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mdns")
         self._mirror_owner = None
+        self._audio_owner = None  # the connection whose sound is played, and whose volume counts
         self._live = False  # the iPhone sends its screen itself (control/live.py)
         self._live_shown = False  # ... and that is the picture in the window
         self._live_name = None
@@ -469,6 +478,17 @@ class Receiver:
     def set_volume(self, db: float):
         self.volume_db = db
         self._apply_volume()
+
+    def claim_audio(self, conn):
+        old, self._audio_owner = self._audio_owner, conn
+        if old is not None and old is not conn:
+            old.stop_audio()
+        self.set_volume(conn.volume_db)
+
+    def release_audio(self, conn):
+        if self._audio_owner is conn:
+            self._audio_owner = None
+            self.set_volume(0.0)  # the next iPhone starts with its own
 
     def set_muted(self, muted: bool):
         self.muted = muted
