@@ -371,6 +371,57 @@ class AllowedDevicesTest(unittest.TestCase):
         self.assertFalse(self.rx.is_allowed("X"))
 
 
+class AddressChangeTest(unittest.TestCase):
+    def test_a_new_address_is_announced_by_itself(self):
+        from iphone_mirror import airplay, net
+
+        settings, events, announced = config.Settings(Path(tempfile.mkdtemp()) / "s.json"), [], []
+        address, fail = [["192.168.1.28"]], [False]
+
+        class Advertiser:
+            addresses = []
+
+            def __init__(self, *_):
+                pass
+
+            def start(self):
+                self.addresses = address[0]
+                if fail[0]:
+                    fail[0] = False
+                    raise OSError("network is just coming up")
+                announced.append(self.addresses)
+
+            def stop(self):
+                pass
+
+        def wait(count):
+            deadline = time.monotonic() + 5
+            while len(announced) < count and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.1)  # some more checks: they must not announce it again
+            return announced
+
+        with mock.patch.object(airplay.discovery, "Advertiser", Advertiser), mock.patch.object(net, "PORT", 0), \
+                mock.patch.object(airplay.discovery, "local_ipv4_addresses", lambda: address[0]), \
+                mock.patch.object(airplay, "ADDRESS_CHECK_S", 0.01):
+            rx = airplay.Receiver(settings, lambda *a: None, lambda e, i: events.append((e, i.get("addresses"))))
+            rx.start()
+            try:
+                self.assertEqual(wait(1), [["192.168.1.28"]])
+                address[0] = []  # no network for a moment
+                time.sleep(0.1)
+                fail[0], address[0] = True, ["192.168.1.6"]
+                self.assertEqual(wait(2), [["192.168.1.28"], ["192.168.1.6"]])
+                self.assertEqual(events[-1], ("listening", ["192.168.1.6"]))
+                rx.set_advertised(False)
+                rx._mdns.submit(lambda: None).result(timeout=5)
+                address[0] = ["192.168.1.7"]
+                time.sleep(0.1)
+                self.assertEqual(len(announced), 2)  # hidden stays hidden
+            finally:
+                rx.stop()
+
+
 class AdvertiseTest(unittest.TestCase):
     """Real mDNS on this machine: skipped where multicast does not work."""
 
