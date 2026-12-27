@@ -226,7 +226,7 @@ class RemoteTest(unittest.TestCase):
         with contextlib.suppress(ConnectionError):  # refused before all of it is read: the answer may get lost
             post(bytes(70_000), 413)
         down.shutdown(socket.SHUT_RDWR)
-        self.assertTrue(wait_for(lambda: ("out", "Browser") in self.changes))
+        self.assertTrue(wait_for(lambda: ("out", "Browser") in self.changes and not self.remote._posts))
         self.assertEqual((self.target.done[-1], self.remote._posts), ("released", {}))
 
     def test_picture_arrives_and_input_is_carried_out(self):
