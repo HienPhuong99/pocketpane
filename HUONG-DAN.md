@@ -1,133 +1,164 @@
-# PocketPane – Hướng dẫn tiếng Việt
+# Hướng dẫn dùng PocketPane
 
-PocketPane biến máy tính Windows thành **màn hình nhận AirPlay**. Nó hiện màn hình iPhone trong một cửa sổ hình iPhone, bo góc, luôn nổi trên các cửa sổ khác. Hình và tiếng truyền qua Wi-Fi, **không cần cài gì trên điện thoại**.
+**Đưa iPhone lên màn hình Windows: xem, bấm, gõ, chép ảnh, gửi tệp. Chỉ xem thì không phải cài gì lên iPhone.**
 
-> Bản dịch tóm tắt từ `README.md`. Nếu có chỗ nào khác nhau thì bản tiếng Anh là chuẩn.
+- [Bắt đầu trong 3 phút](#bắt-đầu-trong-3-phút)
+- [Bấm và gõ như trên iPhone](#bấm-và-gõ-như-trên-iphone)
+- [App làm được gì](#app-làm-được-gì): [nhờ AI](#nhờ-ai-làm-hộ) · [chụp, quay](#chụp-và-quay-màn-hình) · [chép ảnh](#chép-ảnh-video-sang-pc) · [gửi tệp](#gửi-tệp-qua-lại) · [thông báo](#xem-thông-báo-iphone-trên-pc-ios-27) · [điều khiển từ xa](#điều-khiển-từ-xa-bằng-mã-qr)
+- [Phím tắt](#phím-tắt-nên-nhớ)
+- [Gặp trục trặc](#gặp-trục-trặc)
 
----
+## Bắt đầu trong 3 phút
 
-## 1. Tình trạng trên máy bạn
+Mở PocketPane. Lần đầu app hỏi mã bản quyền, bạn dán vào. Windows hỏi quyền dùng mạng thì bấm **Cho phép (Allow)**.
 
-| Mục | Tình trạng |
+Rồi chọn một trong hai cách:
+
+### Cách 1: Chỉ xem màn hình
+
+Không cần cáp, iPhone nào cũng được.
+
+1. Cho iPhone và PC vào cùng Wi-Fi.
+2. Trên iPhone, mở **Trung tâm điều khiển > Phản chiếu màn hình**.
+3. Chọn tên máy tính của bạn. Xong.
+
+### Cách 2: Xem và điều khiển luôn (iOS 27 trở lên)
+
+Chỉ cần cáp ở lần đầu.
+
+1. Cài **Apple Devices** từ Microsoft Store.
+2. Cắm cáp, mở khóa iPhone, chạm **Tin cậy**.
+3. Trong PocketPane, bấm chuột phải > **Cài đặt điều khiển iPhone...** rồi làm theo từng dòng. App chỉ chỗ bật *Chế độ nhà phát triển* và tự kiểm tra giúp bạn.
+4. Nhấn `Ctrl + U`. Nút bàn tay chuyển **xanh lá** là dùng được.
+
+Lần sau khỏi cần cáp: mở app khi iPhone đang sáng và cùng Wi-Fi, app tự nối.
+
+> **iPhone chạy iOS 26 trở xuống** vẫn điều khiển được, nhưng phải cắm cáp và cài thêm một ứng dụng phụ. Cũng vào **Cài đặt điều khiển iPhone...** và làm theo. Những mục có ghi *(iOS 27)* bên dưới thì máy cũ chưa dùng được.
+
+## Bấm và gõ như trên iPhone
+
+Con chuột chính là ngón tay của bạn.
+
+| Bạn làm trên PC | iPhone hiểu là |
 |---|---|
-| Mã nguồn | `D:\Code\pocketpane` |
-| Python dùng để chạy | Python 3.13 có sẵn trên máy |
-| Môi trường riêng của app | `%LOCALAPPDATA%\PocketPane\venv` |
-| Shortcut | **PocketPane** ở Desktop và Start menu |
-| Điều khiển qua USB | **Chưa cài** (theo lựa chọn của bạn) |
+| Bấm chuột | Chạm |
+| Giữ chuột | Nhấn giữ |
+| Kéo chuột | Vuốt |
+| Lăn chuột | Cuộn |
+| `Ctrl` + kéo | Hai ngón: phóng to, thu nhỏ, xoay |
+| Bấm nút lăn, hoặc thanh ngang dưới hình | Về màn hình chính |
+| Gõ bàn phím | Nhập chữ, gõ tiếng Việt bằng Unikey bình thường |
 
-⚠️ **Nên làm 1 lần:** bạn tự double-click `D:\Code\pocketpane\install.bat`. Lần cài trước chạy bên trong app Claude, nên Windows có thể đã chuyển môi trường Python vào thư mục riêng của Claude. Khi đó shortcut sẽ không mở được app. Tự chạy lại `install.bat` (mất vài phút) là sửa được.
+- **Dời cửa sổ:** kéo phần khung kính bên ngoài hình iPhone.
+- **Phóng to, thu nhỏ cửa sổ:** `Ctrl` + lăn chuột.
+- **PC có màn hình cảm ứng:** chạm thẳng vào hình, tối đa 5 ngón *(iOS 27)*.
+- **Mọi thứ còn lại:** bấm chuột phải để mở menu, hoặc `Ctrl + ,` để mở Cài đặt.
 
----
+## App làm được gì
 
-## 2. Cách dùng (chiếu màn hình)
+### Nhờ AI làm hộ
 
-1. Mở **PocketPane** từ shortcut, hoặc chạy `run.bat`. Cửa sổ hiện chữ **"Waiting for iPhone"** (đang chờ iPhone). Dòng dưới cùng có ghi địa chỉ IP của PC.
-2. **Chỉ lần đầu:** Windows Firewall sẽ hỏi có cho Python dùng mạng không. Tick **Private networks** rồi bấm **Allow**.
-3. Đặt Wi-Fi của PC ở chế độ **Private**: Settings > Network & internet > Wi-Fi > *tên mạng* > Network profile type > **Private**.
-4. Trên iPhone (cùng Wi-Fi với PC): mở **Trung tâm điều khiển > Phản chiếu màn hình** (Screen Mirroring) rồi chọn tên PC.
-5. Cửa sổ hiện **"Connecting..."**, sau đó là màn hình iPhone.
+Gõ việc cần làm vào ô **Nhờ AI...** dưới cửa sổ, ví dụ: *mở Cài đặt xem máy đang chạy iOS mấy*. AI tự bấm, bạn ngồi xem. Muốn dừng thì bấm nút vuông.
 
-Mỗi lúc chỉ chạy được một bản app. Nếu mở thêm lần nữa, app chỉ đưa cửa sổ đang có lên trước.
+- Dùng gói **Claude** hoặc **Gemini** bạn đang có. Lần đầu app chỉ cách cài và đăng nhập.
+- Đổi AI: chuột phải > **Chọn AI**. Việc hay làm thì lưu ở **Yêu cầu AI đã lưu**.
+- Khi AI làm việc, nội dung màn hình iPhone được gửi cho Anthropic hoặc Google. AI vẫn có thể bấm nhầm, nên hãy để mắt tới nó.
 
----
+### Chụp và quay màn hình
 
-## 3. Thao tác với cửa sổ
+- `Ctrl + S`: chụp và lưu. `Ctrl + Shift + S`: chụp rồi dán thẳng vào Zalo, Word...
+- `Ctrl + R`: quay video có tiếng, nhấn lần nữa để dừng.
 
-**Thanh trên cùng**, từ trái sang phải: tên thiết bị và FPS, **Ghim** (luôn nổi trên cùng), **Thu nhỏ**, **Đóng**. **Cánh nút bên phải**, từ trên xuống: **Control** (hình bàn tay), **Quay lại**, **Home**, **Chuyển ứng dụng**, thông số hình, quay màn hình, chụp màn hình, mã QR điều khiển từ thiết bị khác, gửi tệp.
+Ảnh nằm trong `Pictures\PocketPane`, video trong `Videos\PocketPane`. Muốn gom về một thư mục: **Cài đặt > Lưu vào**.
 
-| Thao tác | Tác dụng |
+### Chép ảnh, video sang PC
+
+Cắm cáp, chuột phải > **Chép ảnh từ iPhone (qua cáp)...**. App chọn sẵn những ảnh PC chưa có, bạn chỉ việc bấm **Chép**.
+
+Ảnh gốc giữ nguyên chất lượng và ngày chụp, không xóa gì trên iPhone, iOS nào cũng được. Ảnh chỉ còn trên iCloud thì mở ra xem trên iPhone một lần trước đã.
+
+### Gửi tệp qua lại
+
+- **PC sang iPhone:** kéo tệp thả vào cửa sổ.
+- **iPhone sang PC:** chuột phải > **Lấy tệp từ iPhone...**. Tệp nằm trong `Downloads\PocketPane`.
+
+iPhone đang được điều khiển sẽ tự mở trang nhận, gửi tệp. Máy khác thì quét mã QR. Chỉ nên dùng trên Wi-Fi bạn tin tưởng.
+
+### Chép chữ, mở app thật nhanh *(iOS 27)*
+
+- `Ctrl + C`, `Ctrl + V`: chép dán giữa iPhone và PC như trong cùng một máy. Dán được cả ảnh sang iPhone.
+- `Ctrl + T`: lấy chữ đang hiện trên màn hình, kể cả chỗ iPhone không cho bôi đen.
+- `Ctrl + O`: gõ vài chữ tên app rồi `Enter` là mở, không cần dấu.
+- Kéo một link từ trình duyệt thả vào cửa sổ: iPhone mở link đó.
+
+### Xem thông báo iPhone trên PC *(iOS 27)*
+
+Tin nhắn hiện trên iPhone cũng hiện ở góc màn hình PC, kể cả khi đã thu nhỏ app. Hiện chỉ xem được, chưa trả lời được. Không thích thì tắt **Hiện thông báo iPhone trên PC này**.
+
+### Điều khiển từ xa bằng mã QR
+
+Dùng điện thoại hay máy tính khác để điều khiển **iPhone** *(iOS 27)* hoặc **chính PC này**, ngay trong trình duyệt.
+
+1. Chuột phải > **Điều khiển iPhone từ thiết bị khác...** hoặc **Điều khiển PC này từ thiết bị khác...**
+2. Chọn cùng Wi-Fi hoặc qua Internet, rồi bấm **Bắt đầu**.
+3. Quét mã QR bằng máy kia. PC hỏi thì so **4 chữ số** hai bên, giống nhau mới bấm **Cho phép**.
+
+- **Muốn ngắt ngay:** nhấn `Ctrl + Alt + End`.
+- **Bạn sẽ đi vắng:** tích *Tôi không ngồi ở PC này* để dùng mã PIN. Đừng gửi PIN chung với link.
+- Chưa nghe được tiếng từ xa.
+
+### Vài tiện ích nhỏ
+
+| Muốn | Vào đâu |
 |---|---|
-| Kéo chuột trái ở bất kỳ đâu | Di chuyển cửa sổ |
-| Double-click | Chuyển qua lại giữa cỡ lớn và cỡ thường |
-| Ctrl + lăn chuột / Ctrl + `+` / Ctrl + `-` | Phóng to, thu nhỏ |
-| Chuột phải | Mở menu |
+| Cửa sổ luôn nằm trên cùng | Nút ghim trên thanh đầu |
+| Xem toàn màn hình | `F11` |
+| Hình nét hơn hoặc nhẹ hơn khi chiếu | Cài đặt > Chất lượng hình, áp dụng từ lần chiếu sau |
+| App tự chạy khi mở máy | Cài đặt > Mở cùng Windows |
+| Chặn iPhone lạ chiếu lên PC | Cài đặt > Chỉ iPhone được phép mới kết nối được |
+| Đổi tên PC hiện trên iPhone | Cài đặt > Tên PC |
+| Đổi tiếng Việt, tiếng Anh | Cài đặt > Language / Ngôn ngữ |
 
-### Phím tắt hữu ích (dùng được khi không có USB)
+## Phím tắt nên nhớ
 
-| Phím | Tác dụng |
+| Phím | Để làm gì |
 |---|---|
-| Ctrl + S | Lưu ảnh chụp màn hình (vào `Pictures\PocketPane`) |
-| Ctrl + Shift + S | Chép ảnh chụp vào clipboard |
-| Ctrl + R | Bắt đầu / dừng quay màn hình ra file MP4 (vào `Videos\PocketPane`) |
-| Ctrl + M | Tắt / bật tiếng trên PC |
-| Ctrl + I | Hiện / ẩn thông số luồng hình (độ phân giải, fps, bitrate) |
-| F11 (Esc để thoát) | Toàn màn hình |
+| `Ctrl + U` | Bật, tắt điều khiển |
+| `Ctrl + H` / `Ctrl + J` / `Ctrl + B` | Màn hình chính / chuyển app / quay lại |
+| `Ctrl + K` | Tìm kiếm trên iPhone |
+| `Ctrl + N` / `Ctrl + Shift + N` | Trung tâm thông báo / Trung tâm điều khiển |
+| `Ctrl + L` | Khóa màn hình iPhone |
+| `Ctrl + ↑` / `Ctrl + ↓` | Tăng, giảm âm lượng iPhone |
+| `Ctrl + M` | Tắt, bật tiếng trên PC |
+| `Ctrl + S` / `Ctrl + R` | Chụp / quay |
+| `Ctrl + ,` | Mở Cài đặt |
 
-Các phím Ctrl + H, J, B, K, N, L, V, Ctrl + ↑/↓ (Home, đa nhiệm, quay lại, tìm kiếm, khóa máy, dán, âm lượng...) **chỉ hoạt động khi đã bật điều khiển USB**.
+## Gặp trục trặc
 
-### Menu chuột phải (các mục chính)
+**iPhone không thấy tên máy tính**
+Kiểm tra hai máy cùng Wi-Fi (không phải Wi-Fi khách) và tắt VPN. Mạng vừa đổi thì đợi khoảng 10 giây. Vẫn không thấy: vào cài đặt Wi-Fi của Windows, đổi mạng sang **Private**, và cho PocketPane (hoặc Python) qua tường lửa.
 
-| Mục | Tác dụng |
-|---|---|
-| Always on Top | Luôn nổi trên các cửa sổ khác |
-| Sound | Phát tiếng iPhone ra loa PC |
-| Size | Cỡ nhỏ / vừa / lớn |
-| Stream Quality | 720p / 1080p / 1440p, 30 / 60 fps (áp dụng từ lần kết nối sau) |
-| Opacity | Độ trong suốt 100% / 90% / 75% / 50% |
-| Keep PC Awake While Mirroring | Không cho PC ngủ khi đang chiếu (mặc định bật) |
-| Start with Windows | Tự chạy khi đăng nhập Windows, nằm ẩn ở khay hệ thống và hiện ra khi iPhone kết nối |
-| Rename PC... | Đổi tên PC hiện trên iPhone |
-| Visible in Screen Mirroring | Bỏ tick để ẩn PC khỏi danh sách trên iPhone |
-| Allowed iPhones | Chỉ cho iPhone đã duyệt chiếu lên PC (mặc định tắt). Duyệt xong thì chọn lại PC trên iPhone |
-| Open Media Folder | Mở thư mục ảnh chụp và video |
-| Open Log | Mở file log (dùng khi gặp lỗi) |
-| Quit | Thoát app |
+**App cứ báo "Đang tìm iPhone"**
+Mở khóa iPhone cho sáng màn hình. Chưa được thì cắm cáp một lần, app tự ghép lại.
 
----
+**Báo "Tạm khóa điều khiển"**
+Bạn đang chiếu máy này nhưng lại điều khiển máy khác. App khóa để khỏi bấm nhầm. Chỉ dùng một iPhone là hết. Nếu có hai iPhone, nhớ đặt tên khác nhau để app phân biệt được.
 
-## 4. Xử lý sự cố
+**Camera trên iPhone đen thui**
+iOS khóa camera khi đang bị điều khiển. Nhấn `Ctrl + U` để tắt điều khiển rồi chụp, quét mã bình thường.
 
-**iPhone không thấy tên PC trong Phản chiếu màn hình**
-- Wi-Fi trên PC phải đặt ở **Private** (xem mục 2).
-- Cho Python qua tường lửa: Start > gõ *"Allow an app through Windows Firewall"* > tìm `pythonw.exe` / `python.exe` > tick **Private**.
-- iPhone và PC phải cùng mạng. Wi-Fi khách (Guest) hoặc router bật "AP isolation" sẽ chặn hai máy thấy nhau. VPN trên một trong hai máy cũng có thể gây ra chuyện này.
-- Thoát app rồi mở lại.
+**Netflix, Apple TV đen màn hình**
+Phim có bản quyền, iPhone chặn chiếu. Không sửa được.
 
-**Báo "Could not decrypt the video"** → Tắt phản chiếu trên iPhone rồi kết nối lại.
+**Không có tiếng**
+Nhấn `Ctrl + M`, rồi xem Windows có đang phát đúng loa không.
 
-**Báo "iPhone is locked"** → Mở khóa iPhone, hình sẽ tự chạy tiếp.
+**Để iPhone lên laptop thì máy tính tự ngủ**
+Do nam châm MagSafe. Để iPhone ra chỗ khác là được.
 
-**Không có tiếng** → Kiểm tra mục **Sound** đã tick chưa (hoặc bấm Ctrl + M), và Windows có đang phát ra đúng loa không.
-
-**Màn hình đen khi xem Netflix, Apple TV...** → Đây là nội dung có bản quyền (DRM). iPhone tự chặn, không sửa được.
+**Vẫn chưa xong?**
+Chuột phải > **Mở nhật ký**, gửi tệp đó kèm mô tả lỗi. Xem trước khi gửi, vì trong đó có tên iPhone và địa chỉ mạng của bạn.
 
 ---
 
-## 5. Cài đặt (file settings.json)
-
-File `%LOCALAPPDATA%\PocketPane\settings.json` được tạo ở lần chạy đầu. Hãy **thoát app trước khi sửa file**.
-
-| Khóa | Mặc định | Ý nghĩa |
-|---|---|---|
-| `name` | tên máy | Tên hiện trên iPhone |
-| `height` | `1080` | Độ phân giải. Có thể thử `1440` cho nét hơn; nếu iPhone không kết nối được thì đổi lại `1080` |
-| `fps` | `60` | Số khung hình mỗi giây |
-| `audio` | `true` | Phát tiếng ra PC |
-| `always_on_top` | `true` | Luôn nổi trên cùng |
-| `opacity` | `1.0` | Độ trong suốt (từ 0.3 đến 1) |
-| `keep_awake` | `true` | Không cho PC ngủ khi đang chiếu |
-
-Xóa file này là reset mọi thứ về mặc định. Sau đó iPhone sẽ thấy PC như một máy nhận mới.
-
----
-
-## 6. Điều khiển iPhone bằng chuột / bàn phím (tùy chọn, chưa cài)
-
-AirPlay chỉ truyền hình và tiếng. Muốn bấm, vuốt, gõ chữ trên iPhone từ PC thì cần thêm **WebDriverAgent (WDA)** chạy trên iPhone qua cáp USB. Khi nào bạn muốn dùng thì báo mình. Tóm tắt các bước:
-
-1. Cài **iTunes tải từ apple.com** (không dùng bản Microsoft Store). Cắm cáp, mở khóa iPhone, bấm **Tin cậy** (Trust).
-2. Chạy `control.bat reveal-dev-mode`. Sau đó trên iPhone vào Cài đặt > Quyền riêng tư & Bảo mật > **Chế độ nhà phát triển**, bật lên. Máy sẽ khởi động lại.
-3. Chạy `control.bat get-wda`, lệnh này tải file `WebDriverAgentRunner.ipa` vào thư mục Downloads.
-4. Dùng **Sideloadly** để cài file `.ipa` lên iPhone. Bước này bạn tự nhập Apple ID. Với Apple ID miễn phí, app chỉ dùng được **7 ngày**, sau đó phải cài lại.
-5. Trên iPhone vào Cài đặt > Cài đặt chung > **Quản lý VPN & thiết bị** > tin cậy Apple ID của bạn.
-6. Chạy `control.bat doctor` để kiểm tra, sửa đến khi mọi mục đều đạt.
-7. Trong cửa sổ PocketPane bấm **Ctrl + U**. Nút bàn tay nhấp nháy cam rồi chuyển xanh là dùng được.
-
-Khi đã bật điều khiển: click = chạm, giữ 0.5 giây = nhấn giữ, kéo = vuốt, lăn chuột = cuộn, gõ phím = nhập chữ, click chuột giữa = Home, Ctrl + kéo = hai ngón (phóng to, thu nhỏ, xoay quanh giữa màn hình). Mỗi thao tác trễ khoảng 0.1–0.3 giây. Chưa kéo thả "trực tiếp" được: lệnh vuốt chỉ được gửi khi bạn thả chuột.
-
----
-
-## 7. File log
-
-`%LOCALAPPDATA%\PocketPane\pocketpane.log`, mở nhanh bằng chuột phải > **Open Log**. Khi gặp lỗi, gửi file này cho mình xem.
+Muốn tìm hiểu sâu hơn, dùng iOS cũ, hay tự dựng app: xem [Tài liệu kỹ thuật](docs/KY-THUAT.md).
