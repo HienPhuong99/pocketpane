@@ -254,7 +254,8 @@ class LockScreenEditorTest(unittest.TestCase):
         return sess
 
     def test_positions(self):
-        for process, point in (("PosterBoard", [220.0, 888.0]), ("PhotosPosterProvider", [220.0, 888.0]), ("Widget", None)):
+        for process, point in (("PosterBoard", [220.0, 888.0]), ("PhotosPosterProvider", [220.0, 888.0]),
+                               ("WidgetConfigurationExtension", [220.0, 888.0]), ("Widget", None)):
             sess = self.tree(process)
             self.addCleanup(sess._runner.stop)
             self.assertEqual(sess.list_elements()[0].get("point"), point, process)

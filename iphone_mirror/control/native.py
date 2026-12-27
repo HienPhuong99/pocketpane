@@ -1304,10 +1304,11 @@ class NativeSession:
         return elements, truncated
 
     def _on_screen(self, pid: int) -> bool:
-        """The frames of this process's elements are screen points: a web page, or the editor of the lock screen
-        (PosterBoard, and a provider for each kind of wallpaper)."""
+        """The frames of this process's elements are screen points: a web page, the settings of a widget, or the
+        editor of the lock screen (PosterBoard, and a provider for each kind of wallpaper)."""
         name = self._processes.get(pid, "")
-        return name.startswith("com.apple.WebKit.WebContent") or name == "PosterBoard" or name.endswith("PosterProvider")
+        return (name.startswith("com.apple.WebKit.WebContent") or name.endswith("PosterProvider")
+                or name in ("PosterBoard", "WidgetConfigurationExtension"))
 
     async def _async_restart_ax_service(self) -> None:
         """It hangs now and then and answers nobody until it is ended; iOS starts it for the next connection.
