@@ -221,7 +221,7 @@ class RemoteTest(unittest.TestCase):
         post(page.seal(b'{"e": [["m", 0.1, 0.2]]}'))
         post(page.seal(b'{"e": [["d", 0]]}'))  # on the same connection
         self.assertTrue(wait_for(lambda: self.target.done == [["m", 0.1, 0.2], ["d", 0]]))
-        post(b"x", 403, Origin="https://evil.test")
+        post(b"", 403, Origin="https://evil.test")  # refused unread: a body could cost the answer
         post(b"x", 404, **{"X-Line": "0" * 32})
         with contextlib.suppress(ConnectionError):  # refused before all of it is read: the answer may get lost
             post(bytes(70_000), 413)
