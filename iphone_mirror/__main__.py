@@ -11,7 +11,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QInputDialog
 
-from . import autostart, lang, license, net, toast
+from . import autostart, lang, license, net, toast, update
 from .config import APP_DIR, APP_NAME, LOG_FILE, SETTINGS_FILE, Settings, migrate_old_settings
 from .control import OFF, Controller, usb
 from .ui import Bridge, PhoneWindow
@@ -50,6 +50,7 @@ def parse_args():
                    help="start hidden in the notification area; the window shows when an iPhone connects")
     p.add_argument("--record", action="store_true", help="start recording to Videos\\PocketPane at launch")
     p.add_argument("--grab", metavar="DIR", help="self-test: save a PNG of the window every 2 s")
+    p.add_argument("--replace", nargs=2, metavar=("FOLDER", "PID"), help=argparse.SUPPRESS)  # see update.py
     p.add_argument("--quit-after", type=float, default=0, help="self-test: exit after N seconds")
     return p.parse_args()
 
@@ -76,6 +77,9 @@ def main():
     if args.port:
         net.PORT = args.port
     setup_logging()
+    if args.replace:
+        update.replace(*args.replace)
+        return 0
     # else the taskbar puts the window with Python's, under Python's icon
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(toast.APP_ID)
     app = QApplication(sys.argv[:1])
@@ -134,6 +138,8 @@ def main():
     win._update_visible()
     rx.start()
     win.ai.erase_last()
+    if not args.local:
+        win.updates.start()
     if args.control or (not args.local and settings.get("auto_connect", True) and usb.wifi_udids()):
         ctrl.start()  # an iPhone that was connected before is found again by itself
     if args.record:

@@ -65,6 +65,7 @@ from .launcher import OpenDialog, TextDialog
 from .photos import PhotosDialog
 from .remote.window import RemoteControl
 from .settings_window import SettingsDialog
+from .update import Updates
 from .share import FileShare
 
 log = logging.getLogger(__name__)
@@ -383,6 +384,7 @@ class PhoneWindow(QWidget):
 
         self._tray = None
         self._setup_tray()
+        self.updates = Updates(self)
 
     # ------------------------------------------------------------ geometry
     def _apply_flags(self):
@@ -2270,6 +2272,9 @@ class PhoneWindow(QWidget):
         self._cancel_gesture()
         m = QMenu(self)
         ready = self._control_ready()
+        if self.updates.release:
+            m.addAction(f"Update to {self.updates.release.version}...", self.updates.show)
+            m.addSeparator()
         ctl = QAction(
             "Control iPhone\tCtrl+U", m, checkable=True, checked=self.control_state in (STARTING, READY)
         )
@@ -2383,6 +2388,7 @@ class PhoneWindow(QWidget):
         m.addAction("Open Media Folder", self._open_media_folder)
         m.addAction("Open Log", self._open_log)
         m.addAction("Settings...\tCtrl+,", self.open_settings)
+        m.addAction("Check for Updates...", lambda: self.updates.look(asked=True))
         m.addSeparator()
         m.addAction("Quit", QApplication.quit)
         translate(m)

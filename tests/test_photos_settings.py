@@ -19,7 +19,7 @@ app = QApplication.instance() or QApplication([])
 
 from pymobiledevice3.exceptions import AfcFileNotFoundError  # noqa: E402
 
-from iphone_mirror import lang, photos, setup_window, ui  # noqa: E402
+from iphone_mirror import lang, photos, setup_window, ui, update  # noqa: E402
 from iphone_mirror.config import Settings, save_folder  # noqa: E402
 from iphone_mirror.control import setup, usb  # noqa: E402
 
@@ -262,7 +262,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(self.win.files.folder, Path.home() / "Downloads" / "PocketPane")
 
     def test_every_window_is_in_vietnamese(self):
-        same = {"OK", "PocketPane", "Loa", "Language / Ngôn ngữ", "iPhone", "", "✖", "•", "–", "✔", "!"}
+        same = {update.__version__, "OK", "PocketPane", "Loa", "Language / Ngôn ngữ", "iPhone", "", "✖", "•", "–", "✔", "!"}
         w = self.open()
         w.set_language("vi")
         steps = [setup.Step(k, setup.FAIL, detail, list(setup_window.BUTTONS)) for k, detail in zip(setup.TITLES, (

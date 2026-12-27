@@ -30,16 +30,28 @@
 
 Cần Windows 10 hoặc 11. PC và iPhone dùng chung Wi-Fi.
 
+1. Vào trang **[Releases](https://github.com/HienPhuong99/pocketpane/releases/latest)**, tải **PocketPane.zip**.
+2. Giải nén vào một thư mục cố định, ví dụ `C:\Apps`.
+3. Mở **`PocketPane.exe`** và nhập mã bản quyền. Windows báo ứng dụng lạ thì bấm **More info > Run anyway** (app chưa mua chữ ký số).
+
+Có bản mới, app sẽ báo và tự cập nhật khi bạn bấm.
+
+<details>
+<summary>Cài từ mã nguồn</summary>
+
 1. Bấm **Code > Download ZIP**, giải nén vào một thư mục cố định, ví dụ `C:\Apps\pocketpane`.
 2. Bấm đúp **`install.bat`**, chờ vài phút. Máy chưa có Python 3.12 thì nó tự tải bản riêng.
-3. Mở **PocketPane** ngoài Desktop và nhập mã bản quyền.
+3. Mở **PocketPane** ngoài Desktop.
 
-Lỡ dời thư mục đi chỗ khác? Chạy lại `install.bat`.
+Lỡ dời thư mục đi chỗ khác? Chạy lại `install.bat`. Cài kiểu này thì app vẫn báo bản mới, nhưng bạn phải tự tải.
+
+</details>
 
 ## Riêng tư
 
 - Hình và thao tác đi thẳng giữa iPhone và PC của bạn.
 - Chỉ ra ngoài khi bạn tự bật: **Nhờ AI** (gửi nội dung màn hình cho Anthropic hoặc Google) và **điều khiển qua Internet** (đi qua Cloudflare, có mã hóa).
+- Vài giờ một lần, app hỏi GitHub xem có bản mới không, không gửi gì về bạn hay iPhone. Tắt được trong **Cài đặt**.
 
 ## Tài liệu khác
 

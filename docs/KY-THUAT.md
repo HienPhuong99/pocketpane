@@ -285,6 +285,13 @@ Xóa file này sẽ đặt lại toàn bộ cài đặt về mặc định và i
 - **iOS 27 trở lên.** `pymobiledevice3` mở đường hầm CoreDevice tới iPhone qua cáp hoặc Wi-Fi. Hình, tiếng và thao tác đi thẳng trong đường hầm đó, không qua AirPlay hay WebDriverAgent. Khi iPhone đó gửi tiếng qua AirPlay, tiếng của đường hầm bị bỏ để không phát trùng. Khi iPhone kết thúc AirPlay (người dùng chọn *Loa iPhone*), PC tự tắt tiếng cho đến khi bật lại hoặc iPhone chọn lại PC.
 - **Điều khiển USB (iOS 26 trở xuống).** `pymobiledevice3` tìm iPhone qua `usbmux`, kiểm tra Developer Mode, gắn Developer Disk Image, khởi chạy WebDriverAgent dưới dạng bài kiểm thử XCUITest (trên iOS 17+ đi qua userspace tunnel) và chuyển tiếp một cổng nội bộ trên PC vào cổng `8100` của WDA. Thao tác chuột và bàn phím được chuyển thành các lời gọi HTTP tới WDA (chạm, vuốt, nhập chữ, bấm nút cứng).
 
+## Ra bản mới
+
+1. Sửa số trong `iphone_mirror/__init__.py`, ví dụ `1.1.0`, rồi gộp vào `main`.
+2. Trên `main`: `git tag -a v1.1.0 -m "Có gì mới..."` và `git push origin v1.1.0`. Người dùng đọc đúng đoạn chữ này trong app.
+
+`.github/workflows/release.yml` dựng app và đăng `PocketPane.zip` lên Releases. Từ đó các máy tự thấy trong vòng 6 giờ. App đối chiếu SHA-256 mà GitHub ghi cho tệp, giải nén vào `.update` cạnh app, rồi bản mới chờ bản cũ đóng, đổi tệp và mở lại. Đổi không được (thư mục bị khóa, hết chỗ) thì trả tệp cũ về như trước.
+
 ## Phát triển
 
 Sử dụng môi trường ảo của ứng dụng (`%LOCALAPPDATA%\PocketPane\venv\Scripts\python.exe`) hoặc bất kỳ bản Python 3.12+ nào đã cài `requirements.txt`, và chạy các lệnh từ thư mục gốc của kho mã nguồn:
@@ -369,6 +376,7 @@ python tools/gen_fairplay.py duong\dan\toi\UxPlay\lib
 | `iphone_mirror/settings_window.py` | Cửa sổ Cài đặt |
 | `iphone_mirror/photos.py` | Chép ảnh, video từ iPhone qua cáp |
 | `iphone_mirror/record.py` | Ghi màn hình và âm thanh ra file MP4 |
+| `iphone_mirror/update.py` | Tìm bản mới trên GitHub, báo và tự thay tệp của app |
 | `iphone_mirror/autostart.py` | Khởi động cùng Windows (khóa registry `HKCU\...\Run`, tự cập nhật khi đổi chỗ thư mục) |
 | `pocketpane.pyw` | Trình khởi chạy không console hoạt động từ mọi thư mục (dùng cho Start with Windows) |
 | `iphone_mirror/control/` | Điều khiển iPhone: nối trực tiếp cho iOS 27+ (`live.py`, `native.py`), WebDriverAgent cho iOS cũ (`wda.py`, `usb.py`), kiểm tra thiết lập (`setup.py`) |
