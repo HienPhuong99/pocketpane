@@ -30,7 +30,7 @@ from pymobiledevice3.remote.core_device.screen_stream import (
 
 from ..video import avcc_to_annexb
 from . import axtree, usb
-from .native import HID_MAX, NativeSession, claim_live
+from .native import HID_MAX, NativeSession, Picture, claim_live
 from .setup import NATIVE_IOS_MIN
 from .wda import WDA, WDAError
 
@@ -97,7 +97,7 @@ class NativeDevice(WDA):
         self._server = None
         self._tasks = []
         self._runner = None  # of the session, while connected: it takes a new one for a new connection
-        self._claim = None
+        self._claim = self._picture = None
         self._roll = None  # task: the finger that follows the mouse wheel
         self._left = 0.0  # how far it still has to go, fraction of the height
         self._wheel_at = 0.0
@@ -143,6 +143,11 @@ class NativeDevice(WDA):
             if self._claim is not None:
                 break
             await asyncio.sleep(0.05)  # somebody was only looking
+        if self._claim is not None:
+            try:
+                self._picture = Picture(s.udid, self._grab)
+            except Exception as e:  # the others then ask the iPhone itself
+                log.info("the picture is not handed to other programs: %s", e)
         serve.add_done_callback(lambda t: self._tasks and self.on_lost())  # not when close() ends it
 
     async def _listen(self):
@@ -204,6 +209,9 @@ class NativeDevice(WDA):
         if self._tasks:
             with contextlib.suppress(Exception):
                 self._call(self._close(), 20)
+        if self._picture is not None:
+            self._picture.close()
+            self._picture = None
         if self._claim is not None:
             self._claim.close()
         self.session.live = False
@@ -226,6 +234,23 @@ class NativeDevice(WDA):
             raise WDAError(str(e) or type(e).__name__) from e
 
     # ---- picture and sound
+    def _grab(self):
+        """The picture in the window, as a JPEG, for other programs. None if it is not surely the iPhone's screen of
+        this moment: the iPhone sends something every second, also while nothing changes on it."""
+        screen, server = self.screen, self._server
+        for _ in range(20):
+            frame = screen.decoder.last_frame
+            if frame is None or not screen.live_shown or screen.decoder.turn:
+                return None
+            if screen.decoder.q.empty() and time.monotonic() - server._last_packet_t < 2:
+                break
+            time.sleep(0.05)  # it is being decoded, or a report of the iPhone is late
+        else:
+            return None
+        out = io.BytesIO()
+        frame.to_image().save(out, "JPEG", quality=92)
+        return out.getvalue()
+
     async def _video(self, q):
         while True:
             message = await q.get()

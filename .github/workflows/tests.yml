@@ -24,3 +24,17 @@ jobs:
         run: python -m pip install -r requirements.txt pytest
       - name: Run tests
         run: python -m pytest -q -rs tests
+
+  # only checks that the app can be built and that its parts start; nothing is uploaded
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Build the app
+        run: cmd /c build.bat

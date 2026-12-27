@@ -30,11 +30,11 @@ Nếu Windows chạy `control.bat doctor` báo `[FAIL] No usable iPhone on USB` 
 
 Server MCP chạy bằng lệnh [mcp.bat](../mcp.bat) (hoặc `python -m iphone_mirror.mcp_server`) và đã được khai báo sẵn trong `%USERPROFILE%\.gemini\config\mcp_config.json`.
 
-### 19 MCP tools có sẵn cho AI
+### 20 MCP tools có sẵn cho AI
 
 - **Quan sát:** `iphone_status`, `iphone_doctor`, `iphone_screenshot` (scale theo point, có hỗ trợ crop/zoom vùng `x, y, width, height`), `iphone_list_elements`, `iphone_wait_for`, `iphone_list_apps`
 - **Thao tác:** `iphone_tap`, `iphone_tap_element` (tự cuộn tìm phần tử), `iphone_swipe`, `iphone_long_press`, `iphone_type_text` (dán UTF-8 tiếng Việt qua Pasteboard + Cmd+V), `iphone_press_button` (`home`, `lock`, `volume_up`, `volume_down`, `mute`, `siri`)
-- **Ứng dụng & Luồng:** `iphone_launch_app`, `iphone_terminate_app`, `iphone_open_url`, `iphone_batch` (tối đa 20 bước/lần gọi), `iphone_scroll_collect`
+- **Ứng dụng & Luồng:** `iphone_launch_app`, `iphone_terminate_app`, `iphone_open_url`, `iphone_batch` (tối đa 30 bước/lần gọi), `iphone_routine` (lưu và làm lại các bước), `iphone_scroll_collect`
 - **Thiết bị:** `iphone_list_devices`, `iphone_select_device`
 
 Mọi tool thao tác đều hỗ trợ tham số `then: "elements" | "screenshot"` để trả về trạng thái màn hình ngay sau khi thao tác ổn định.

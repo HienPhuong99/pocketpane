@@ -66,6 +66,11 @@ class AskingManager(DeviceManager):
         super().__init__()
         self._sites = set()  # allowed in this conversation
 
+    def may_save(self, name, steps):
+        """A routine stays for later conversations: what is on a screen must not be able to leave one behind."""
+        path = " > ".join(str(s.get("text") or s.get("bundle_id") or s.get("url") or s.get("button") or s["action"]) for s in steps)
+        need("The AI wants to remember these steps, to do them again when you ask:\n\n{}\n{}\n\nSave them?", name, path[:600])
+
     def get_session(self):
         session = super().get_session()
         if "tap" not in vars(session):

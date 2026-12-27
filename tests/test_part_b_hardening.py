@@ -540,7 +540,7 @@ class McpHardeningTest(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_toolkit_validates_partial_region_nan_bool_and_keeps_19_tools(self):
-        self.assertEqual(len(TOOL_DEFINITIONS), 19)
+        self.assertEqual(len(TOOL_DEFINITIONS), 20)
         for bad in (
             ("iphone_screenshot", {"x": 10, "y": 20}),
             ("iphone_screenshot", {"x": 0, "y": 0, "width": 0, "height": 10}),

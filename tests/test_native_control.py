@@ -235,6 +235,60 @@ class NativeSessionMockTest(unittest.TestCase):
             sess.close()
 
 
+class LockScreenEditorTest(unittest.TestCase):
+    """Its elements are PosterBoard's, straight under SpringBoard, and their frames are screen points already."""
+
+    @staticmethod
+    def tree(process, size=(440.0, 956.0)):
+        axtree = native.axtree
+        make = lambda pid, n, parent, label, frame: axtree.Element(  # noqa: E731
+            (pid, n, False), parent, label, "", "", "Button", 1, True, False, frame, [])
+        root = make(37, 1, None, "", (0.0, 0.0, *size))
+        sess = native.NativeSession(udid="A")
+        sess._processes = {37: "SpringBoard", 5: process}
+        sess._ax = mock.Mock(closed=False)
+        sess._ax.frontmost_app = mock.AsyncMock(return_value=root.ref)
+        sess._ax.walk = mock.AsyncMock(return_value=([root, make(5, 2, root, "Customize", (117.0, 862.0, 206.0, 52.0))], None))
+        sess._runner = native._AsyncLoop("test-editor")
+        sess.connect = mock.Mock()
+        return sess
+
+    def test_positions(self):
+        for process, point in (("PosterBoard", [220.0, 888.0]), ("PhotosPosterProvider", [220.0, 888.0]),
+                               ("WidgetConfigurationExtension", [220.0, 888.0]), ("Widget", None)):
+            sess = self.tree(process)
+            self.addCleanup(sess._runner.stop)
+            self.assertEqual(sess.list_elements()[0].get("point"), point, process)
+
+    def test_what_covers_a_button(self):
+        entry = {"label": "Claude", "point": [220, 483], "frame": {"x": 8, "y": 449, "width": 424, "height": 69}}
+        for frame, covered in (((0.0, 0.0, 440.0, 956.0), None), ((8.0, 418.0, 424.0, 71.0), "Button")):
+            sess = self.tree("PosterBoard")
+            self.addCleanup(sess._runner.stop)
+            sess.point_size = (440, 956)
+            sess._ax.at = mock.AsyncMock(return_value=(5, 9, False))
+            sess._ax.walk.return_value = ([mock.Mock(label="", kind="Button", frame=frame)], None)
+            self.assertEqual(sess._runner.call(sess._async_covering(entry)), covered)
+
+    def test_waiting_ends_when_the_element_stands_still(self):
+        sess = native.NativeSession(udid="A")
+        at = lambda y: [{"type": "Button", "label": "OK", "point": [1, y]}]  # noqa: E731
+        sess.list_elements = mock.Mock(side_effect=[[], at(9), at(5), at(4), at(4)])
+        self.assertEqual(sess.wait_for(text="OK")["element"]["point"], [1, 4])
+        sess.list_elements = mock.Mock(side_effect=map(at, range(99)))
+        self.assertTrue(sess.wait_for(text="OK", timeout=0.5)["ok"])  # it never does: it is there all the same
+
+    def test_the_screen_size_needs_no_picture(self):
+        for size, pictures in (((440.0, 956.0), 0), ((956.0, 440.0), 1), ((414.0, 896.0), 1), ((300.0, 956.0), 1)):
+            sess = self.tree("PosterBoard", size)
+            self.addCleanup(sess._runner.stop)
+            sess.screenshot = mock.Mock(return_value=(b"", {"point_width": 1, "point_height": 2, "scale": 3}))
+            self.assertEqual(sess._ensure_point_size(), (440, 956) if not pictures else (1, 2))
+            self.assertEqual(sess.screenshot.call_count, pictures)
+            sess._ensure_point_size(True)  # it may have been turned
+            self.assertEqual(sess.screenshot.call_count, pictures + 1)
+
+
 class TypingTest(unittest.TestCase):
     """Against a text field that treats keys and pastes as iOS 27.3 was seen to."""
 
@@ -372,7 +426,7 @@ class DeviceManagerRoutingTest(unittest.TestCase):
     def test_batch_validates_limit_and_stops_on_error(self):
         mgr = backend.DeviceManager()
         with self.assertRaises(ValueError):
-            mgr.batch([{"action": "sleep", "seconds": 0}] * 21)
+            mgr.batch([{"action": "sleep", "seconds": 0}] * 31)
 
         fake_sess = mock.MagicMock()
         fake_sess.tap.return_value = {"ok": True}

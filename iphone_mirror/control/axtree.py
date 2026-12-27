@@ -234,9 +234,10 @@ def _element(ref: tuple[int, int, bool], attrs: Any, parent: Element | None) -> 
     )
 
 
-def place(elements: list[Element], web_pids: set[int] = frozenset()) -> None:
+def place(elements: list[Element], on_screen: set[int] = frozenset()) -> None:
     """Turn the frames of other processes' elements (keyboard, extensions) into screen points, in place.
-    Those that cannot be placed (home screen widgets) lose their frame."""
+    Those of the processes ``on_screen`` are screen points already (web pages, the lock screen's editor). What
+    cannot be placed (home screen widgets) loses its frame."""
     if not elements:
         return
     app = elements[0].ref[0]
@@ -254,7 +255,7 @@ def place(elements: list[Element], web_pids: set[int] = frozenset()) -> None:
             h = offsets.get(pid)
             if h is not None:
                 e.frame = (e.frame[0] + h[0], e.frame[1] + h[1], e.frame[2], e.frame[3])
-            elif pid not in web_pids:  # a web page's are in screen points already
+            elif pid not in on_screen:
                 e.frame = None
         elif pid == app:
             before = None

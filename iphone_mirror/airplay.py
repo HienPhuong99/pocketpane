@@ -597,6 +597,10 @@ class Receiver:
         self.decoder.submit(data)
         return True
 
+    @property
+    def live_shown(self):
+        return self._live_shown and self._mirror_owner is None
+
     def live_audio(self, pcm):
         player = self.get_player() if self._live_shown else None
         if player is not None:

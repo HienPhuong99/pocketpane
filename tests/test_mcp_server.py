@@ -1,4 +1,4 @@
-"""Tests for the PocketPane MCP stdio server protocol and 19 iPhone tools."""
+"""Tests for the PocketPane MCP stdio server protocol and the iPhone tools."""
 import base64
 import io
 import json
@@ -30,7 +30,7 @@ class McpProtocolTest(unittest.TestCase):
         self.toolkit = IphoneMcpToolkit(self.manager)
         self.server = McpStdioServer(self.toolkit.list_tools, self.toolkit.call_tool)
 
-    def test_initialize_and_tools_list_all_19_tools(self):
+    def test_initialize_and_tools_list_all_tools(self):
         init_resp = self.server.handle_message({
             "jsonrpc": "2.0",
             "id": 1,
@@ -46,8 +46,8 @@ class McpProtocolTest(unittest.TestCase):
         list_resp = self.server.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         tools = list_resp["result"]["tools"]
         names = [t["name"] for t in tools]
-        self.assertEqual(len(names), 19)
-        self.assertEqual(len(TOOL_DEFINITIONS), 19)
+        self.assertEqual(len(names), 20)
+        self.assertEqual(len(TOOL_DEFINITIONS), 20)
         for expected in (
             "iphone_status",
             "iphone_doctor",

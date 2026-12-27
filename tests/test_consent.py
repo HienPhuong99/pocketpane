@@ -1,6 +1,7 @@
 """The user is asked before the AI sends, buys or deletes. No iPhone needed. Run:  python -m pytest tests"""
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from iphone_mirror import lang  # noqa: E402
 from iphone_mirror.control.backend import DeviceManager, WdaBackendSession  # noqa: E402
 from iphone_mirror.control.native import ElementList  # noqa: E402
-from iphone_mirror.mcp_server import consent  # noqa: E402
+from iphone_mirror.mcp_server import consent, routines  # noqa: E402
 from iphone_mirror.mcp_server.tools import IphoneMcpToolkit  # noqa: E402
 
 REAL_ASK = consent.ask
@@ -39,8 +40,8 @@ class ConsentTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         self.tools = IphoneMcpToolkit(consent.AskingManager())
 
-    def call(self, name, **args):
-        return not self.tools.call_tool("iphone_" + name, args)["isError"]
+    def call(self, tool, **args):
+        return not self.tools.call_tool("iphone_" + tool, args)["isError"]
 
     def test_the_words(self):
         for word in ("Send", "GỬI", "Đăng", "Xóa", "Xoá tin nhắn", "Thanh toán 120.000 đ", "Đặt hàng", "Pay with Passcode",
@@ -98,6 +99,45 @@ class ConsentTest(unittest.TestCase):
             self.assertTrue(self.call("open_url", url=url))
         self.assertEqual([q.split("\n")[1] for q in self.questions],
                          ["https://a.test/x", "https://a.test/x", "https://b.test", "tel:123", "tel:123"])
+
+    def test_a_routine_is_only_saved_with_consent_and_still_asks_when_it_runs(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = mock.patch.object(routines.config, "APP_DIR", Path(folder.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        steps = [{"action": "press_button", "button": "home"}, {"action": "tap_element", "text": "Gửi"}]
+        self.screen = [element("Gửi")]
+        self.assertFalse(self.call("routine", name="báo cáo", steps=steps))
+        self.assertIn("báo cáo\nhome > Gửi", self.questions[-1])
+        self.assertEqual(routines.load(), {})
+        self.answer = True
+        self.assertTrue(self.call("routine", name="báo cáo", steps=steps))
+        self.assertFalse(self.wda.tap.called)  # saving does nothing on the iPhone
+        self.assertIn('["báo cáo"]', next(x for x in self.tools.list_tools() if x["name"] == "iphone_routine")["description"])
+        self.answer = False
+        self.assertFalse(self.call("routine", name="báo cáo"))
+        self.assertIn('"Gửi"', self.questions[-1])
+        self.answer = True
+        self.assertTrue(self.call("routine", name="báo cáo"))
+        self.assertEqual(self.wda.tap.call_count, 1)
+        self.screen = [element("Wi-Fi")]
+        with mock.patch.object(self.session, "wait_for", side_effect=RuntimeError("Timed out")):
+            self.assertFalse(self.call("routine", name="báo cáo"))  # another screen: nothing is tapped
+        self.assertEqual(self.wda.tap.call_count, 1)
+        for bad in ([{"action": "tap", "x": 1, "y": 1}], [{"action": "tap_element", "text": "A"}, {"action": "type_text", "text": "x"}],
+                    [{"action": "wait_for", "text": "A"}], [{"action": "fly"}], [], "home"):
+            self.assertFalse(self.call("routine", name="b", steps=bad), bad)
+        self.assertTrue(self.call("routine", name="b", steps=[{"action": "wait_for", "text": "A"}, {"action": "tap", "x": 1, "y": 1}]))
+        self.assertTrue(self.call("routine", name="báo cáo", forget=True) and not self.call("routine", name="báo cáo"))
+        self.assertEqual(list(routines.load()), ["b"])
+
+    def test_a_batch_waits_for_a_screen_that_is_still_opening(self):
+        def later(**k):
+            self.screen = [element("Wi-Fi")]
+        with mock.patch.object(self.session, "wait_for", side_effect=later) as wait:
+            self.assertTrue(self.call("batch", steps=[{"action": "tap_element", "text": "Wi-Fi"}] * 2))
+        wait.assert_called_once()
 
     @unittest.skipUnless(sys.platform == "win32", "a window of Windows")
     def test_typing_is_no_consent(self):
