@@ -153,6 +153,9 @@ Phim có bản quyền, iPhone chặn chiếu. Không sửa được.
 **Không có tiếng**
 Nhấn `Ctrl + M`, rồi xem Windows có đang phát đúng loa không.
 
+**Bấm nút âm lượng trên iPhone mà tiếng ở PC không đổi**
+Nút trên iPhone chỉ chỉnh được tiếng ở PC khi bạn đang bật *Phản chiếu màn hình*. Lúc app nối trực tiếp (iOS 27, không phản chiếu) thì chỉnh bằng âm lượng của Windows.
+
 **Để iPhone lên laptop thì máy tính tự ngủ**
 Do nam châm MagSafe. Để iPhone ra chỗ khác là được.
 
