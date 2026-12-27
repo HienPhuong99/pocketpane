@@ -35,6 +35,7 @@ VI = {
     "Shown in Screen Mirroring": "Đang hiện trong Phản chiếu màn hình",
     "Hidden from Screen Mirroring": "Đã ẩn khỏi Phản chiếu màn hình",
     "Sound off": "Đã tắt tiếng",
+    "Sound on the iPhone. Ctrl+M: here too": "Tiếng ở iPhone. Ctrl+M: cả PC",
     "Sound on": "Đã bật tiếng",
     "Nothing to capture yet": "Chưa có hình để chụp",
     "Could not save the screenshot": "Không lưu được ảnh",

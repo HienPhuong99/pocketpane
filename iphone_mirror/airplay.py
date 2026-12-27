@@ -392,7 +392,9 @@ class Connection:
                     port = await self.mirror.start()
                     res_streams.append({"dataPort": port, "type": 110})
                 elif stype == 96:
-                    self.stop_audio()
+                    if self.audio:
+                        self.audio.stop()
+                        self.audio = None
                     ct = int(s.get("ct", 8))
                     player = rx.get_player()
                     if player is None:
@@ -491,6 +493,8 @@ class Receiver:
         self._live = False  # the iPhone sends its screen itself (control/live.py)
         self._live_shown = False  # ... and that is the picture in the window
         self._live_name = None
+        self._heard = None  # whose sound came over AirPlay last
+        self._gone_back = False  # muted by itself: the iPhone took its sound back, see _sound_back
         self._thread = None
         self._server = None
 
@@ -504,8 +508,10 @@ class Receiver:
 
     def emit(self, event, **info):
         rec = self.recorder  # read once: the GUI thread may stop the recording
-        if event == "mirror_stopped" and rec is not None:
-            rec.video_ended()
+        if event == "mirror_stopped":
+            info["live"] = self._live  # the iPhone's own stream follows at once
+            if rec is not None:
+                rec.video_ended()
         try:
             self.on_event(event, info)
         except Exception:
@@ -529,15 +535,29 @@ class Receiver:
         old, self._audio_owner = self._audio_owner, conn
         if old is not None and old is not conn:
             old.stop_audio()
+        self._heard = conn.client_name
+        if self._gone_back:
+            self.set_muted(False)
         self.set_volume(conn.volume_db)
 
     def release_audio(self, conn):
         if self._audio_owner is conn:
             self._audio_owner = None
             self.set_volume(0.0)  # the next iPhone starts with its own
+            self._sound_back()
+
+    def _sound_back(self):
+        """The iPhone that is connected directly ended AirPlay, so its own speaker plays now. The direct stream has
+        that sound too: silent here, until the user turns the sound on or chooses this PC on the iPhone again."""
+        if self._audio_owner is None and self._mirror_owner is None and self._heard is not None:
+            same, self._heard = self._live and self._heard == self._live_name, None
+            if same and not self.muted:
+                self.set_muted(True)
+                self._gone_back = True
+                self.emit("sound_back")
 
     def set_muted(self, muted: bool):
-        self.muted = muted
+        self.muted, self._gone_back = muted, False
         self._apply_volume()
 
     def set_speaker(self, name: str):
@@ -664,6 +684,7 @@ class Receiver:
         if self._mirror_owner is conn:
             self.decoder.reset()  # first: once there is no owner, the iPhone's own stream may start
             self._mirror_owner = None
+            self._sound_back()
             return True
         return False
 
@@ -671,6 +692,8 @@ class Receiver:
     # Shown while no iPhone mirrors over AirPlay. Called from the thread of control/live.py.
     def live_start(self, name):
         self._live, self._live_shown, self._live_name = True, False, name
+        if self._gone_back:
+            self.set_muted(False)
         if self._mirror_owner is None:
             self.emit("connecting", name=name)
 
@@ -694,7 +717,8 @@ class Receiver:
         return self._live_shown and self._mirror_owner is None
 
     def live_audio(self, pcm):
-        player = self.get_player() if self._live_shown else None
+        # not while the same sound comes over AirPlay: the two would be played in turns
+        player = self.get_player() if self._live_shown and self._audio_owner is None else None
         if player is not None:
             player.write(pcm)
 

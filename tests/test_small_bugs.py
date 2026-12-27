@@ -119,6 +119,17 @@ class WindowTest(unittest.TestCase):
         win.ctrl.scroll.assert_not_called()
         win.ctrl.type_text.assert_not_called()
 
+    def test_the_picture_stays_when_the_direct_connection_takes_over(self):
+        win = self.win
+        win.on_event("mirror_stopped", {"live": True})
+        self.assertIsNotNone(win.image)
+        self.assertTrue(win._handover.isActive())
+        self.show(60, 128)
+        self.assertEqual((win.state, win._handover.isActive()), ("mirroring", False))
+        win.on_event("mirror_stopped", {"live": True})
+        win._no_handover()  # nothing came
+        self.assertEqual((win.state, win.image), ("waiting", None))
+
     def test_the_buttons_stay_on_the_screen_when_the_iphone_is_turned(self):
         area = self.win.screen().availableGeometry()
         self.win.set_phone_height(400)

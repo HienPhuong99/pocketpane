@@ -294,6 +294,73 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(ctrl.phone_name, "C")
 
 
+class SoundTest(unittest.TestCase):
+    """An iPhone that is connected directly also sends its sound over AirPlay, or takes it back."""
+
+    def setUp(self):
+        from iphone_mirror import airplay
+        from iphone_mirror.config import Settings
+
+        self.events = []
+        self.rx = airplay.Receiver(Settings(Path(tempfile.mkdtemp()) / "s.json"), None,
+                                   lambda e, i: self.events.append((e, i)))
+        self.rx.player = mock.Mock()
+        self.rx.live_start("A")
+        self.rx.live_video(b"x", True, 0)
+
+    def conn(self, name="A"):
+        return mock.Mock(client_name=name, volume_db=0.0, mirror=None)
+
+    def heard(self):
+        self.rx.player.write.reset_mock()
+        self.rx.live_audio(b"pcm")
+        return self.rx.player.write.called and not self.rx.player.muted
+
+    def test_never_both_at_once_and_none_once_the_iphone_plays_itself(self):
+        self.rx.set_muted(False)
+        self.assertTrue(self.heard())
+        phone = self.conn()
+        self.rx.claim_audio(phone)
+        self.assertFalse(self.heard())  # it comes over AirPlay: twice would be a mess
+        self.assertFalse(self.rx.player.muted)
+        self.rx.release_audio(phone)  # "iPhone Speaker"
+        self.assertFalse(self.heard())
+        self.assertIn(("sound_back", {}), self.events)
+        self.rx.claim_audio(phone)  # and this PC again
+        self.assertFalse(self.rx.player.muted)
+        self.rx.release_audio(phone)
+        self.rx.set_muted(False)  # Ctrl+M
+        self.assertTrue(self.heard())
+
+    def test_the_users_own_mute_and_other_iphones(self):
+        other, phone = self.conn("B"), self.conn()
+        self.rx.claim_audio(other)
+        self.rx.release_audio(other)
+        self.assertFalse(self.rx.muted)
+        self.rx.set_muted(True)
+        self.rx.claim_audio(phone)
+        self.rx.release_audio(phone)
+        self.rx.claim_audio(phone)
+        self.assertTrue(self.rx.muted)
+
+    def test_the_sound_stops_for_a_moment_while_it_mirrors(self):
+        phone = self.conn()
+        self.rx._mirror_owner = phone
+        self.rx.claim_audio(phone)
+        self.rx.release_audio(phone)
+        self.assertFalse(self.rx.muted)
+        self.rx.release_mirror(phone)
+        self.assertTrue(self.rx.muted)
+        self.rx.live_start("A")  # connected anew
+        self.assertFalse(self.rx.muted)
+
+    def test_the_window_is_told_whether_a_picture_follows(self):
+        self.rx.emit("mirror_stopped")
+        self.assertEqual(self.events[-1], ("mirror_stopped", {"live": True}))
+        self.rx.live_stop()
+        self.assertEqual(self.events[-1], ("mirror_stopped", {"live": False}))
+
+
 class SharedStreamTest(unittest.TestCase):
     def test_touches_use_the_stream_of_the_window_while_it_is_open(self):
         opened = []

@@ -156,6 +156,9 @@ Phim có bản quyền, iPhone chặn chiếu. Không sửa được.
 **Không có tiếng**
 Nhấn `Ctrl + M`, rồi xem **Cài đặt > Loa** và loa của Windows có đúng cái bạn đang nghe không.
 
+**Muốn nghe ở iPhone thay vì PC, hoặc ngược lại**
+Mở Trung tâm điều khiển trên iPhone, bấm vào ô nhạc rồi nút chọn loa. Chọn **Loa iPhone** thì chỉ iPhone phát, chọn tên PC thì chỉ PC phát. Muốn nghe cả hai nơi thì chọn **Loa iPhone** rồi nhấn `Ctrl + M`.
+
 **Bấm nút âm lượng trên iPhone mà tiếng ở PC không đổi**
 Nút trên iPhone chỉ chỉnh được tiếng ở PC khi bạn đang bật *Phản chiếu màn hình*. Lúc app nối trực tiếp (iOS 27, không phản chiếu) thì chỉnh bằng âm lượng của Windows.
 

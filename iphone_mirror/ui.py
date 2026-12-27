@@ -320,6 +320,7 @@ class PhoneWindow(QWidget):
         self._chrome_cache = None  # (key, pieces): see _chrome
         self._scaler = None  # av VideoReformatter of the GUI thread, see _rescale
         # after a resize: scale the last frame again (the iPhone sends none while its screen is still)
+        self._handover = QTimer(self, singleShot=True, interval=5000, timeout=self._no_handover)
         self._rescale_timer = QTimer(self, singleShot=True, interval=RESCALE_MS, timeout=self._rescale)
         self._rec_timer = QTimer(self, interval=500, timeout=self._rec_tick)  # REC clock in the top bar
         self._saved_folder = None  # opened when the "saved" notification is clicked
@@ -573,6 +574,7 @@ class PhoneWindow(QWidget):
                 self._relayout()
                 self._keep_in_sight()
         if self.state != "mirroring":
+            self._handover.stop()
             self.state = "mirroring"
             self._update_awake()
         if arr is None and self._on_screen():
@@ -591,8 +593,14 @@ class PhoneWindow(QWidget):
         else:  # the shadow and the top bar are not painted again
             self.update(self.phone_rect().toAlignedRect())
 
+    def _no_handover(self):
+        if self.state == "connecting":
+            self.on_event("mirror_stopped", {})
+
     def on_event(self, event, info):
         log.debug("ui event %s %s", event, info)
+        if event in ("connecting", "mirror_stopped"):
+            self._handover.stop()
         if event == "listening":
             self.info = info
             if self.state in ("starting", "error"):
@@ -617,6 +625,14 @@ class PhoneWindow(QWidget):
         elif event == "paused":
             self.state = "paused"
             self.fps = self.kbps = 0.0  # no frames while the iPhone is locked
+        elif event == "mirror_stopped" and info.get("live") and self.image is not None:
+            self.state = "connecting"  # the last picture stays until that of the direct connection is here
+            self.fps = self.kbps = 0.0
+            self._drop_input()
+            self._handover.start()
+        elif event == "sound_back":
+            self._hint("Sound on the iPhone. Ctrl+M: here too")
+            return
         elif event == "mirror_stopped":
             self.state = "waiting"
             self.fps = self.kbps = 0.0
