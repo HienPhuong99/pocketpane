@@ -1,8 +1,10 @@
 """AirPlay real-time audio (RTP over UDP): AES-CBC decryption, AAC-ELD/ALAC decode, playback."""
 import asyncio
 import collections
+import ctypes
 import logging
 import threading
+import time
 
 import av
 import numpy as np
@@ -22,13 +24,25 @@ CODECS = {
 }
 
 
+def speakers() -> list:
+    """The outputs that Windows has right now, by the names (cut at 31 characters) that PortAudio's MME has too."""
+    winmm, names = ctypes.windll.winmm, []
+    for i in range(winmm.waveOutGetNumDevs()):
+        caps = ctypes.create_string_buffer(84)  # WAVEOUTCAPSW: 8 bytes, then the name as WCHAR[32]
+        if winmm.waveOutGetDevCapsW(ctypes.c_size_t(i), caps, len(caps)) == 0:
+            names.append(caps.raw[8:72].decode("utf-16-le", "replace").split("\0")[0])
+    return names
+
+
 class Player:
     """Small jitter buffer in front of a sounddevice output stream."""
 
     PREBUFFER = int(RATE * 0.08)
     MAX_BUFFER = int(RATE * 0.35)
 
-    def __init__(self):
+    CHECK_S = 3  # how often to see whether the speaker is still there, or back
+
+    def __init__(self, speaker=""):
         self._chunks = collections.deque()
         self._buffered = 0
         self._lock = threading.Lock()
@@ -36,25 +50,68 @@ class Player:
         self.gain = 1.0
         self.muted = False
         self.recorder = None  # record.Recorder while recording (muting only silences the speakers)
+        self.speaker = speaker  # "": whatever Windows plays on
+        self._device = threading.Lock()  # held while the output is opened or closed
         self._stream = None
+        self._opened = self._closed = self._missing = False
+        self._called = self._checked = 0.0
+        self._open()
+
+    def select(self, speaker: str):
+        self.speaker = speaker
+        self._reopen()
+
+    def _reopen(self):  # it takes a moment, which neither the window nor the network should wait for
+        threading.Thread(target=self._open, name="speaker", daemon=True).start()
+
+    def _open(self):
+        with self._device:
+            self._close()
+            if self._closed:
+                return
+            self._called = self._checked = time.monotonic()
+            self._open_stream(self.speaker)
+
+    def _open_stream(self, speaker):
         try:
             import sounddevice as sd
 
+            if self._opened:  # PortAudio lists the devices only when it starts
+                sd._terminate()
+                sd._initialize()
+            self._opened = True
             # The first output of MME, "Sound Mapper", is whatever Windows plays on: it goes along when the
             # user changes that. PortAudio's own default is the device that was in use at the start.
             mme = next((a for a in sd.query_hostapis() if a["name"] == "MME"), {"devices": ()})
-            mapper = next((d for d in mme["devices"] if sd.query_devices(d)["max_output_channels"]), None)
+            outputs = [d for d in mme["devices"] if sd.query_devices(d)["max_output_channels"]]
+            chosen = next((d for d in outputs if speaker and sd.query_devices(d)["name"] == speaker), None)
+            self._missing = bool(speaker) and chosen is None
             self._stream = sd.OutputStream(
-                device=mapper, samplerate=RATE, channels=2, dtype="int16", latency="low", callback=self._callback
+                device=chosen if chosen is not None else next(iter(outputs), None), samplerate=RATE, channels=2, dtype="int16", latency="low", callback=self._callback
             )
             self._stream.start()
+            log.info("speaker: %s", speaker if chosen is not None else "the one of Windows")
         except Exception as e:
             log.error("audio output unavailable: %s", e)
 
+    def _check(self):
+        """The chosen speaker was unplugged: play on the one of Windows. It is back: play on it again."""
+        now = time.monotonic()
+        if not self.speaker or now - self._checked < self.CHECK_S:
+            return
+        self._checked = now
+        if self._missing == (self.speaker in speakers()) or now - self._called > self.CHECK_S:
+            self._reopen()
+
     def close(self):
+        self._closed = True
+        with self._device:
+            self._close()
+
+    def _close(self):
         if self._stream is not None:
             try:
-                self._stream.stop()
+                self._stream.abort()
                 self._stream.close()
             except Exception:
                 pass
@@ -68,6 +125,7 @@ class Player:
 
     def write(self, pcm: np.ndarray):
         """pcm: int16 array shaped (n, 2)."""
+        self._check()
         rec = self.recorder
         if rec is not None:
             rec.audio(pcm)
@@ -81,6 +139,7 @@ class Player:
 
     def _callback(self, outdata, frames, time_info, status):
         outdata.fill(0)
+        self._called = time.monotonic()
         with self._lock:
             if not self._started:
                 return

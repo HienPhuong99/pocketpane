@@ -46,6 +46,7 @@ DEFAULTS = {
     "ai_allowed_google": False,  # ... and that Gemini is
     "ai_saved": [],  # requests kept for the menu; replace the list, never change it in place
     "recent_apps": [],  # bundle ids opened with Ctrl+O, the last one first
+    "speaker": "",  # where the iPhone's sound is played; "" = the speaker of Windows
     "folder": "",  # where everything is saved; "" = Pictures, Videos and Downloads, see save_folder
     "notifications": True,  # show the iPhone's notifications on this PC (iOS 27+)
     "language": "",  # en or vi; "" = as Windows, see lang.use

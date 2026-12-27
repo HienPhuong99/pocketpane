@@ -260,6 +260,7 @@ File cấu hình `%LOCALAPPDATA%\PocketPane\settings.json` được tạo tự �
 | `width`, `height` | `1920`, `1080` | Kích thước luồng video yêu cầu từ iPhone (`height` quyết định độ phân giải) |
 | `fps` | `60` | Tốc độ khung hình yêu cầu từ iPhone |
 | `audio` | `true` | Phát âm thanh của iPhone trên PC |
+| `speaker` | trống | Loa phát tiếng iPhone, theo tên của Windows (31 ký tự đầu). Để trống: theo loa của Windows |
 | `always_on_top` | `false` | Giữ cửa sổ luôn nổi trên các cửa sổ khác |
 | `opacity` | `1.0` | Độ trong suốt của cửa sổ (`0.3` – `1.0`) |
 | `folder` | trống | Một thư mục chung để lưu ảnh, video và tệp nhận được. Để trống: `PocketPane` trong Pictures, Videos và Downloads |

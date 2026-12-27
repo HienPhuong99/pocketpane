@@ -56,6 +56,13 @@ class SettingsDialog(QDialog):
         self.combo(form, "Frame Rate", [(f"{fps} fps", fps) for fps in FRAME_RATES],
                    lambda: int(s["fps"]), lambda fps: win._set_quality(fps=fps))
         self.check(form, "Sound", lambda: not (rx and rx.muted), win._toggle_mute)
+        from .audio import speakers  # here: loads the sound libraries
+
+        now, names = str(s.get("speaker") or ""), speakers()
+        choices = [(t("Same as Windows"), "")] + [(n + "…" * (len(n) == 31), n) for n in names]
+        if now and now not in names:
+            choices.append((t("{} (not connected)").format(now), now))
+        self.combo(form, "Speaker", choices, lambda: str(s.get("speaker") or ""), lambda name: rx and rx.set_speaker(name))
         self.check(form, "Keep PC Awake While Mirroring", lambda: bool(s.get("keep_awake", True)), win._toggle_keep_awake)
 
         form = self.group("Window")

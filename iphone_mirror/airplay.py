@@ -516,7 +516,7 @@ class Receiver:
         if not self.settings.get("audio", True):
             return None
         if self.player is None:
-            self.player = Player()
+            self.player = Player(str(self.settings.get("speaker") or ""))
             self.player.recorder = self.recorder
             self._apply_volume()
         return self.player
@@ -539,6 +539,12 @@ class Receiver:
     def set_muted(self, muted: bool):
         self.muted = muted
         self._apply_volume()
+
+    def set_speaker(self, name: str):
+        self.settings["speaker"] = name
+        self.settings.save()
+        if self.player is not None:
+            self.player.select(name)
 
     def _apply_volume(self):
         if self.player is None:

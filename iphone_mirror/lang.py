@@ -233,6 +233,9 @@ VI = {
     "Default": "Mặc định",
     "Picture and Sound": "Hình và âm thanh",
     "Frame Rate": "Số hình mỗi giây",
+    "Speaker": "Loa",
+    "Same as Windows": "Theo Windows",
+    "{} (not connected)": "{} (chưa kết nối)",
     "Window": "Cửa sổ",
     # setting up the control
     "Set Up iPhone Control": "Cài đặt điều khiển iPhone",
