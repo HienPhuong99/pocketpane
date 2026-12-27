@@ -61,6 +61,17 @@ class AskDeviceTest(unittest.TestCase):
         self.assertIsNone(self.win._ask_box)
         self.assertEqual(self.win.state, state)
 
+    def test_the_code_for_a_new_iphone(self):
+        self.win.on_event("pin", {"code": "0427", "seconds": 120})
+        self.assertIn("0427", self.win._pin_box.text())
+        self.win.on_event("pin", {"code": ""})  # it was typed
+        self.assertIsNone(self.win._pin_box)
+        self.win.rx.cancel_pin.assert_not_called()
+        self.win.on_event("pin", {"code": "1111", "seconds": 120})
+        self.click(self.win._pin_box, "Cancel")
+        self.win.rx.cancel_pin.assert_called_once()
+        self.assertIsNone(self.win._pin_box)
+
     def test_refuse_once_is_enough(self):
         box = self.deny()
         self.assertIs(self.deny("AA:02"), box)  # one question at a time

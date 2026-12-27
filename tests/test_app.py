@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import av  # noqa: E402
 import numpy as np  # noqa: E402
 
-from iphone_mirror import config, record  # noqa: E402
+from iphone_mirror import airplay, config, discovery, record  # noqa: E402
 
 
 class MigrateSettingsTest(unittest.TestCase):
@@ -307,11 +307,11 @@ class AllowedDevicesTest(unittest.TestCase):
     def names(self):
         return [e for e, _ in self.events]
 
-    def iphone(self, device_id, seconds="0.5"):
+    def iphone(self, device_id, seconds="0.5", *key_and_pin):
         root = Path(__file__).resolve().parent.parent
         return subprocess.Popen([sys.executable, str(root / "tools" / "fake_iphone.py"), "127.0.0.1",
-                                 str(self.rx.port), seconds, device_id],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                 str(self.rx.port), seconds, device_id, *key_and_pin],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def test_only_allowed_devices_can_mirror(self):
         self.rx.set_only_allowed(True)
@@ -331,6 +331,45 @@ class AllowedDevicesTest(unittest.TestCase):
         self.assertEqual(saved["allowed_devices"], {"AA:BB:CC:00:00:01": "Test iPhone"})
         self.assertTrue(saved["only_allowed"])
         self.assertEqual(config.DEFAULTS["allowed_devices"], {})
+
+    def with_code(self, device_id, key, wrong=False):
+        n = len(self.events)
+        p = self.iphone(device_id, "0.5", key, "pin")
+        self.wait(lambda: any(e == "pin" for e, _ in self.events[n:]), 30)
+        code = next(i["code"] for e, i in self.events[n:] if e == "pin")
+        return p.communicate(f"{(int(code) + wrong) % 10000:04}\n", timeout=60)[0]
+
+    def test_a_new_iphone_is_given_a_code(self):
+        me, mine, other = "AA:BB:CC:00:00:01", "11" * 32, "22" * 32
+        known = self.rx.pk_hex
+        self.rx.set_only_allowed(True)
+        self.assertNotEqual(self.rx.pk_hex, known)  # an iPhone that knows this PC would not ask for the code
+        self.assertEqual(discovery.airplay_txt(self.settings, "")["pw"], "true")
+        self.assertIn("-> 470", self.with_code(me, mine, wrong=True))
+        self.assertEqual(self.events[-1], ("pin", {"code": ""}))
+        self.assertEqual((self.settings["allowed_devices"], self.settings["paired_keys"]), ({}, {}))
+
+        self.assertIn("session finished", self.with_code(me, mine))
+        self.assertEqual(self.settings["allowed_devices"], {me: "Test iPhone"})
+        self.assertIn("session finished", self.iphone(me, "0.5", mine).communicate(timeout=60)[0])  # no code again
+        self.assertIn("-> 403", self.iphone(me, "0.5", other).communicate(timeout=60)[0])  # a copied ID
+        self.rx.forget_device(me)
+        self.assertIn("-> 403", self.iphone(me, "0.5", mine).communicate(timeout=60)[0])
+
+    def test_codes_cannot_be_tried_one_after_the_other(self):
+        self.assertRaises(airplay.DeviceDenied, self.rx.new_pin)  # nobody has to type one now
+        self.rx.set_only_allowed(True)
+        self.assertRaises(airplay.DeviceDenied, self.rx.take_pin)
+        self.rx.new_pin()
+        self.rx.take_pin()
+        self.assertRaises(airplay.DeviceDenied, self.rx.take_pin)  # one try
+        self.rx.new_pin()
+        self.rx.cancel_pin()
+        self.assertRaises(airplay.DeviceDenied, self.rx.take_pin)
+        for _ in range(airplay.PIN_TRIES):
+            self.rx.new_pin()
+            self.rx.pin_answered(False)
+        self.assertRaises(airplay.DeviceDenied, self.rx.new_pin)
 
     def test_a_stranger_cannot_take_over_a_running_session(self):
         mine = self.iphone("AA:BB:CC:00:00:01", "8")

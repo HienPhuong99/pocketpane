@@ -302,6 +302,7 @@ class PhoneWindow(QWidget):
         self._error_serial = None  # serial of the last error shown in a message box
         self._error_box = None
         self._ask_box = None  # "Allow this iPhone?"
+        self._pin_box = None
         self._refused = set()  # device IDs the user said no to, until the app is restarted
         self._g = None  # gesture in progress: dict(pos0, pos, t0, moved, done, double, pinch)
         self._long_timer = QTimer(self, singleShot=True, interval=int(LONG_PRESS_S * 1000), timeout=self._on_long_press)
@@ -632,6 +633,9 @@ class PhoneWindow(QWidget):
         elif event == "device_denied":
             self._ask_device(info.get("id") or "", info.get("name") or "iPhone")
             return  # nothing about a running session changes
+        elif event == "pin":
+            self._show_pin(**info)
+            return
         elif event == "decrypt_error":
             self.state = "decrypt_error"
         elif event == "error":
@@ -723,6 +727,30 @@ class PhoneWindow(QWidget):
             self._hint(f"{name} is allowed - connect it again")
         else:
             self._refused.add(device_id)
+
+    def _show_pin(self, code, seconds=0):
+        """The code that an iPhone asks for the first time; "" once it was typed."""
+        old, self._pin_box = self._pin_box, None
+        if old is not None:
+            old.blockSignals(True)
+            old.close()
+        if not code:
+            return
+        self._show_front()  # the iPhone waits, and the window may be in the tray
+        box = QMessageBox(QMessageBox.NoIcon, t("New iPhone"), "", QMessageBox.NoButton, self)
+        box.setTextFormat(Qt.RichText)
+        box.setText(f'<p>{t("Type this code on the iPhone:")}</p><p align="center" style="font-size:32pt"><b>{code}</b></p>')
+        box.setEscapeButton(box.addButton(t("Cancel"), QMessageBox.RejectRole))
+        box.setWindowModality(Qt.NonModal)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.finished.connect(self._pin_closed)
+        QTimer.singleShot(seconds * 1000, box, box.close)
+        self._pin_box = box
+        box.show()
+
+    def _pin_closed(self):
+        self._pin_box = None
+        self.rx.cancel_pin()
 
     def _toggle_only_allowed(self):
         on = not self.settings.get("only_allowed")

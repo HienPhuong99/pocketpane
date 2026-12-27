@@ -33,6 +33,7 @@ DEFAULTS = {
     "auto_connect": True,  # find an iPhone (iOS 27+) that was connected before when the app starts
     "only_allowed": False,  # refuse iPhones that are not in allowed_devices
     "allowed_devices": {},  # device ID -> name; replace the dict, never change it in place
+    "paired_keys": {},  # key of an iPhone that was given the code -> its device ID; as above
     # window geometry (logical pixels); 0 = automatic
     "x": None,
     "y": None,
