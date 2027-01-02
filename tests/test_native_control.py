@@ -13,6 +13,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from iphone_mirror.control import backend, native, usb  # noqa: E402
+from iphone_mirror.mcp_server import tools  # noqa: E402
 
 
 def _make_png(w: int, h: int, color=(10, 20, 30)) -> bytes:
@@ -129,6 +130,64 @@ class NativeHelpersTest(unittest.TestCase):
         self.assertIsNone(native.match_element(elements, text="Settings", match="exact"))
         self.assertEqual(native.match_element(elements, kind="TextField")["id"], "search_box")
         self.assertEqual(native.match_element(elements, element_id="wifi_row")["label"], "Wi-Fi Settings")
+
+    def test_element_to_tap_asks_which_one(self):
+        def el(kind, label, x, y, w, h):
+            return {"type": kind, "label": label, "id": "", "frame": {"x": x, "y": y, "width": w, "height": h},
+                    "point": [x + w / 2, y + h / 2]}
+
+        def tap(*elements, index=None, text="Delete", **what):
+            return native.element_to_tap(list(elements), index, text=text, **what)
+
+        first, second = el("Button", "Delete", 300, 100, 80, 40), el("Button", "Delete", 300, 200, 80, 40)
+        with self.assertRaisesRegex(ValueError, "^2 elements match, nothing was tapped.*index 0: Button 'Delete' @340,120; "
+                                                "index 1: Button 'Delete' @340,220$"):
+            tap(first, second)
+        self.assertIs(tap(first, second, index=0), first)
+        self.assertIs(tap(first, second, index=1), second)
+        self.assertIsNone(tap(first, second, index=2))
+        self.assertIsNone(tap(first, text="Send"))
+        self.assertIs(tap(el("Button", "Delete all", 0, 300, 80, 40), first), first)  # the exact name wins
+        with self.assertRaises(ValueError):
+            tap(first, second, text="", kind="Button")
+
+        # one control in several elements is no question
+        row, words = el("Cell", "Delete", 0, 100, 440, 50), el("StaticText", "Delete", 20, 110, 80, 30)
+        self.assertIs(tap(row, words), words)
+        self.assertIs(tap(first, dict(first)), first)
+        nowhere = {"type": "Button", "label": "Delete", "id": ""}  # iOS does not say where
+        self.assertIs(tap(nowhere, first), first)
+        self.assertIs(tap(nowhere), nowhere)
+        page = el("Other", "Delete, Keep", 0, 0, 440, 956)
+        self.assertIs(tap(page, first, text="del"), first)
+
+        # but a switch in a row is another thing than the row, and so are two texts in one container
+        with self.assertRaises(ValueError):
+            tap(row, el("Switch", "Delete", 370, 110, 50, 30))
+        with self.assertRaises(ValueError):
+            tap(page, words, el("StaticText", "Delete", 20, 210, 80, 30), text="del")
+
+    def test_batch_stops_where_several_elements_match(self):
+        source = '<X>' + ''.join(f'<XCUIElementTypeButton label="Delete" x="300" y="{y}" width="80" height="40"/>'
+                                 for y in (100, 200)) + '</X>'
+        sess = backend.WdaBackendSession()
+        sess._wda = mock.MagicMock(lost=False)
+        sess._wda.window_size.return_value = (390.0, 844.0)
+        sess._wda._request.return_value = {"value": source}
+        sess.connect, sess.tap = mock.MagicMock(), mock.MagicMock()
+        manager = backend.DeviceManager()
+        manager.get_session = lambda: sess
+        res = manager.batch([{"action": "tap_element", "text": "Delete"}, {"action": "tap", "x": 1, "y": 1}])
+        self.assertFalse(res["ok"])
+        self.assertIn("2 elements match", str(res))
+        sess.tap.assert_not_called()
+        self.assertTrue(manager.batch([{"action": "tap_element", "text": "Delete", "index": 1}])["ok"])
+        sess.tap.assert_called_once_with(340.0, 220.0)
+
+        toolkit = tools.IphoneMcpToolkit(manager)
+        self.assertTrue(toolkit.call_tool("iphone_tap_element", {"text": "Delete"})["isError"])
+        self.assertFalse(toolkit.call_tool("iphone_tap_element", {"text": "Delete", "index": 0})["isError"])
+        self.assertEqual(sess.tap.call_args_list[1:], [mock.call(340.0, 120.0)])
 
     def test_dedupe_elements(self):
         a = [{"platform_identifier": "AA", "label": "One", "point": [1, 2]}]

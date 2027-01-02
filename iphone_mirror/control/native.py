@@ -11,6 +11,7 @@ import collections
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import logging
 import math
@@ -301,6 +302,7 @@ def process_screenshot_png(
 
 
 _EMPTY_BUT_USEFUL = ("Button", "Switch", "Slider", "TextField", "SecureTextField", "SearchField", "TextView")
+_CONTROLS = (*_EMPTY_BUT_USEFUL, "Toggle", "CheckBox", "Stepper", "Link", "MenuButton", "PopUpButton")
 
 
 class ElementList(list):
@@ -320,15 +322,14 @@ def _element_texts(el: dict[str, Any]) -> list[str]:
     return vals
 
 
-def match_element(
+def match_elements(
     elements: list[dict[str, Any]],
     text: str = "",
     kind: str | None = None,
     element_id: str | None = None,
     match: str = "auto",
-    index: int = 0,
-) -> dict[str, Any] | None:
-    """Find an element by label/caption/value, optional type ``kind``, and optional ``element_id``."""
+) -> list[dict[str, Any]]:
+    """Find elements by label/caption/value, optional type ``kind``, and optional ``element_id``."""
     kind_q = (kind or "").strip().lower()
     id_q = (element_id or "").strip()
     text_q = (text or "").strip().lower()
@@ -354,7 +355,7 @@ def match_element(
         filtered.append(el)
 
     if not text_q:
-        return filtered[index] if 0 <= index < len(filtered) else None
+        return filtered
 
     exact_hits: list[dict[str, Any]] = []
     contains_hits: list[dict[str, Any]] = []
@@ -371,7 +372,48 @@ def match_element(
         hits = exact_hits + contains_hits
     else:
         hits = exact_hits if exact_hits else contains_hits
+    return hits
+
+
+def match_element(elements: list[dict[str, Any]], *args: Any, index: int = 0, **kwargs: Any) -> dict[str, Any] | None:
+    """The match at ``index`` of those match_elements finds, or None."""
+    hits = match_elements(elements, *args, **kwargs)
     return hits[index] if 0 <= index < len(hits) else None
+
+
+def _area(el: dict[str, Any]) -> float:
+    f = el.get("frame")
+    return f["width"] * f["height"] if f else math.inf
+
+
+def _same_control(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether a tap on either does the same: a row and the text in it, but not a row and the switch in it."""
+    if a["point"] == b["point"]:
+        return True
+    inner, outer = sorted((a, b), key=_area)
+    i, o = inner.get("frame"), outer.get("frame")
+    if not (i and o and i["x"] >= o["x"] - 2 and i["y"] >= o["y"] - 2
+            and i["x"] + i["width"] <= o["x"] + o["width"] + 2 and i["y"] + i["height"] <= o["y"] + o["height"] + 2):
+        return False
+    x, y = outer["point"]
+    return (inner.get("type") not in _CONTROLS or outer.get("type") == "Other"  # a mere container
+            or (i["x"] <= x <= i["x"] + i["width"] and i["y"] <= y <= i["y"] + i["height"]))
+
+
+def element_to_tap(elements: list[dict[str, Any]], index: int | None = None, **what: Any) -> dict[str, Any] | None:
+    """As match_element. Without an ``index``, ValueError if different things match: the caller has to say which."""
+    if index is not None:
+        return match_element(elements, index=index, **what)
+    hits = match_elements(elements, **what)
+    placed = [(i, h) for i, h in enumerate(hits) if h.get("point")]
+    if not placed:
+        return hits[0] if hits else None
+    if all(_same_control(a, b) for (_, a), (_, b) in itertools.combinations(placed, 2)):
+        return min((h for _, h in placed), key=_area)  # the middle of a large one may be something else
+    shown = "; ".join("index {}: {} {!r} @{:.0f},{:.0f}".format(
+        i, h.get("type") or "", (h.get("label") or h.get("value") or h.get("id") or "")[:60], *h["point"]) for i, h in placed[:10])
+    raise ValueError(f"{len(placed)} elements match, nothing was tapped. Say which one with index: {shown}"
+                     + ("; ..." if len(placed) > 10 else ""))
 
 
 def element_contains(el: dict[str, Any], text: str) -> bool:
@@ -1374,7 +1416,7 @@ class NativeSession:
         kind: str | None = None,
         element_id: str | None = None,
         match: str = "auto",
-        index: int = 0,
+        index: int | None = None,
         scroll: str | None = None,
         max_scrolls: int = 8,
     ) -> dict[str, Any]:
@@ -1392,7 +1434,7 @@ class NativeSession:
             max_scrolls = max(0, min(15, int(max_scrolls)))
             while True:
                 elements = self._settled_elements()
-                hit = match_element(elements, text=text, kind=kind, element_id=element_id, match=match, index=index)
+                hit = element_to_tap(elements, index, text=text, kind=kind, element_id=element_id, match=match)
                 if hit is not None and hit.get("point"):
                     over = self._runner.call(self._async_covering(hit), timeout=10.0)
                     if over is None:

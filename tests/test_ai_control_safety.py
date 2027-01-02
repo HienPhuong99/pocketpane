@@ -330,6 +330,18 @@ class AxTreeTest(unittest.TestCase):
             with self.assertRaisesRegex(native.NativeError, "not found.*scroll"):
                 self.sess.tap_element(text="Further down")
 
+    def test_tap_element_asks_which_of_two(self):
+        self.phone.nodes[7, 1] = node("App", 2, (0, 0, 440, 956), [2, 7])
+        self.phone.nodes[7, 7] = node("Wi-Fi", frame=(20, 700, 400, 54))
+        self.sess.tap = mock.Mock()
+        with mock.patch.object(time, "sleep"):
+            with self.assertRaisesRegex(ValueError, "2 elements match"):
+                self.sess.tap_element(text="Wi-Fi")
+            self.sess.tap.assert_not_called()
+            self.phone.top = 7
+            self.assertTrue(self.sess.tap_element(text="Wi-Fi", index=1)["ok"])
+        self.sess.tap.assert_called_once_with(220, 727)
+
     def test_a_lost_connection_is_opened_again(self):
         self.nodes[(3, 1)] = self.phone.nodes[(3, 1)] = node("SpringBoard", 2, (0, 0, 440, 956))
         axtree.AXTree.app.side_effect, axtree.AXTree.app.return_value = None, (3, 1, True)
